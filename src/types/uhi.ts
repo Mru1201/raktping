@@ -135,9 +135,21 @@ export interface UHISearchRequest {
   context: UHIContext;
   message: {
     intent: {
+      item: {
+        descriptor: {
+          code: BloodGroupCode;
+          name?: string;
+        };
+      };
+      category: {
+        descriptor: {
+          code: ComponentCode;
+          name?: string;
+        };
+      };
       fulfillment: {
         type: typeof UHI_FULFILLMENT_TYPE;
-        start?: {
+        start: {
           location: {
             gps?: string;
             circle?: {
@@ -152,17 +164,9 @@ export interface UHISearchRequest {
           };
         };
         tags?: {
-          blood_group: BloodGroupCode;
-          component_code: ComponentCode;
-          units_requested?: number;
-          state_code?: string;
-          district_code?: string;
-        };
-      };
-      item?: {
-        descriptor?: {
-          code: ComponentCode;
-          name?: string;
+          units_requested?: string;
+          urgency?: UrgencyLevel;
+          location_mode?: 'GPS_RADIUS' | 'STATE_DISTRICT';
         };
       };
     };
@@ -308,22 +312,22 @@ export interface UHIOnSearchResponse {
 
 // --- Layer 2 / Dispatch Pipeline Contracts ---
 
-export type SupportedLanguage = 'en-IN' | 'kn-IN' | 'hi-IN';
-export type UrgencyLevel = 'CRITICAL' | 'URGENT' | 'STANDARD';
+export type SupportedLanguage = 'en-IN' | 'kn-IN' | 'hi-IN' | 'ta-IN' | 'code-switched';
+export type UrgencyLevel = 'CRITICAL_NOW' | 'URGENT_2H' | 'STANDARD';
 
 export interface ParsedVoiceRequest {
   rawTranscript: string;
-  language: SupportedLanguage;
-  bloodGroupCode: Exclude<BloodGroupCode, '-1'> | null;
+  normalizedTranscript: string;
+  bloodGroupCode: BloodGroupCode | null;
   componentCode: ComponentCode;
-  unitsRequired: number;
+  componentWasDefaulted: boolean;
+  units: number;
   urgency: UrgencyLevel;
-  areaHint: string | null;
-  resolvedCoordinates: { lat: number; lng: number } | null;
-  clinicalContext: string | null;
+  detectedLanguage: SupportedLanguage;
+  locationHint: string | null;
   confidence: number;
   needsClarification: boolean;
-  missingFields: Array<'bloodGroup' | 'location'>;
+  warnings: string[];
 }
 
 export type CompatibilityTier = 'EXACT' | 'SAFE_ALTERNATIVE' | 'EMERGENCY_UNIVERSAL';
