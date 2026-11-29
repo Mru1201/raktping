@@ -1,68 +1,74 @@
-import { Droplets, RotateCcw, ShieldAlert, Volume2, VolumeX } from 'lucide-react';
+import { Droplets, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import type { TtsEngineKind } from '../hooks/useVoiceDispatch';
 
 export type DispatchStepNumber = 1 | 2 | 3 | 4 | 5;
 
 interface HeaderBannerProps {
   currentStep: DispatchStepNumber;
+  ttsEngine: TtsEngineKind;
   ttsMuted: boolean;
   onToggleMute: () => void;
   onReset: () => void;
 }
 
-const STEPS: ReadonlyArray<{ step: DispatchStepNumber; label: string }> = [
-  { step: 1, label: '1. Speak' },
-  { step: 2, label: '2. Verify' },
-  { step: 3, label: '3. UHI Stream' },
-  { step: 4, label: '4. Broadcast' },
-  { step: 5, label: '5. Pickup' },
-];
+const STEP_CAPTIONS: Record<DispatchStepNumber, string> = {
+  1: 'Step 1 of 5 · Speak Request',
+  2: 'Step 2 of 5 · Verify Safety',
+  3: 'Step 3 of 5 · Live Discovery',
+  4: 'Step 4 of 5 · Counter Broadcast',
+  5: 'Step 5 of 5 · Pickup Pass',
+};
+
+const ALL_STEPS: readonly DispatchStepNumber[] = [1, 2, 3, 4, 5];
 
 export function HeaderBanner({
   currentStep,
+  ttsEngine,
   ttsMuted,
   onToggleMute,
   onReset,
 }: HeaderBannerProps) {
   return (
-    <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/95 backdrop-blur-sm">
-      <div className="bg-amber-950/70 border-b border-amber-500/30 px-3.5 py-1.5 flex items-center gap-2 text-[11px] font-medium text-amber-200">
-        <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
-        <span className="truncate">
-          Simulated Dispatch Engine (MockUHIAdapter) • ABDM UHI v1 MVP
-        </span>
-      </div>
-
-      <div className="px-4 pt-3 pb-2.5 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-600/20 border border-red-500/40 text-red-400">
-            <Droplets className="h-5 w-5" aria-hidden="true" />
+    <header className="sticky top-0 z-20 border-b border-[#E5E7EB] bg-[#F7F6F2]/95 backdrop-blur-sm">
+      <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#DC2626] text-white">
+            <Droplets className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-bold tracking-tight text-slate-50">RaktPing</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-950/80 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                BLR 24x7
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 truncate">
-              60-Second Emergency Blood Dispatch
-            </p>
-          </div>
+          <span className="text-[16px] font-bold tracking-tight text-[#111827] shrink-0">
+            RaktPing
+          </span>
+          <span
+            data-testid="simulated-uhi-badge"
+            className="inline-flex shrink-0 items-center rounded-full border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#4B5563] whitespace-nowrap"
+          >
+            Simulated UHI
+          </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
+          <span
+            data-testid="tts-engine-badge"
+            className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${
+              ttsEngine === 'piper'
+                ? 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]'
+                : 'bg-white text-[#4B5563] border border-[#E5E7EB]'
+            }`}
+          >
+            {ttsEngine === 'piper' ? 'Piper Neural' : 'Browser'}
+          </span>
+
           <button
             type="button"
             onClick={onToggleMute}
             aria-label={ttsMuted ? 'Unmute voice read-back' : 'Mute voice read-back'}
             title={ttsMuted ? 'Unmute voice read-back' : 'Mute voice read-back'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-200 hover:bg-slate-800 active:bg-slate-800/80 transition-colors duration-150"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111827] hover:bg-neutral-100 transition-colors duration-150"
           >
             {ttsMuted ? (
-              <VolumeX className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              <VolumeX className="h-3.5 w-3.5 text-[#B45309]" aria-hidden="true" />
             ) : (
-              <Volume2 className="h-4 w-4 text-slate-200" aria-hidden="true" />
+              <Volume2 className="h-3.5 w-3.5 text-[#111827]" aria-hidden="true" />
             )}
           </button>
 
@@ -70,39 +76,49 @@ export function HeaderBanner({
             <button
               type="button"
               onClick={onReset}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors duration-150"
+              aria-label="Start over"
+              title="Start over"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#111827] hover:bg-neutral-100 transition-colors duration-150"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Start Over</span>
             </button>
           )}
         </div>
       </div>
 
-      <nav
-        aria-label="Dispatch progress"
-        className="px-3 pb-2.5 grid grid-cols-5 gap-1 text-[11px] tabular-nums"
-      >
-        {STEPS.map(({ step, label }) => {
-          const isActive = step === currentStep;
-          const isCompleted = step < currentStep;
-          return (
-            <div
-              key={step}
-              aria-current={isActive ? 'step' : undefined}
-              className={`rounded-lg px-1.5 py-1 text-center font-medium truncate transition-colors duration-150 ${
-                isActive
-                  ? 'bg-red-600 text-white font-semibold'
-                  : isCompleted
-                    ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-slate-900 text-slate-400 border border-slate-800/80'
-              }`}
-            >
-              {label}
-            </div>
-          );
-        })}
-      </nav>
+      <div className="px-4 pb-2.5 space-y-1.5">
+        <div
+          role="progressbar"
+          aria-valuenow={currentStep}
+          aria-valuemin={1}
+          aria-valuemax={5}
+          aria-label={STEP_CAPTIONS[currentStep]}
+          className="grid grid-cols-5 gap-1.5"
+        >
+          {ALL_STEPS.map((step) => {
+            const isActive = step === currentStep;
+            const isCompleted = step < currentStep;
+            return (
+              <div
+                key={step}
+                className={`h-1 rounded-full transition-colors duration-150 ${
+                  isActive
+                    ? 'bg-[#DC2626]'
+                    : isCompleted
+                      ? 'bg-[#047857]'
+                      : 'bg-[#E5E7EB]'
+                }`}
+              />
+            );
+          })}
+        </div>
+        <p
+          data-testid="step-caption"
+          className="text-xs font-medium text-[#4B5563] tabular-nums"
+        >
+          {STEP_CAPTIONS[currentStep]}
+        </p>
+      </div>
     </header>
   );
 }

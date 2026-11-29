@@ -51,14 +51,12 @@ export function App() {
   const [activeSearchRequest, setActiveSearchRequest] = useState<UHISearchRequest | null>(null);
   const [discoveredBanks, setDiscoveredBanks] = useState<DiscoveredBankResult[]>([]);
   const [rawStreamEvents, setRawStreamEvents] = useState<DiscoveryStreamEvent[]>([]);
-  const [streamElapsedSec, setStreamElapsedSec] = useState(0);
   const [streamWindowClosed, setStreamWindowClosed] = useState(false);
   const [broadcastRemainingSec, setBroadcastRemainingSec] = useState(60);
   const [broadcastTimedOut, setBroadcastTimedOut] = useState(false);
   const [softHoldToken, setSoftHoldToken] = useState<SoftHoldToken | null>(null);
 
   const streamHandleRef = useRef<DiscoveryStreamHandle | null>(null);
-  const streamElapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const masterBroadcastRef = useRef<{ stop: () => void } | null>(null);
   const perBankSessionsRef = useRef<
     Map<string, { stop: () => void; confirmBankManually: (bankId: string) => void }>
@@ -69,11 +67,6 @@ export function App() {
   const cleanupActivePipelines = useCallback(() => {
     streamHandleRef.current?.cancel();
     streamHandleRef.current = null;
-
-    if (streamElapsedTimerRef.current !== null) {
-      clearInterval(streamElapsedTimerRef.current);
-      streamElapsedTimerRef.current = null;
-    }
 
     masterBroadcastRef.current?.stop();
     masterBroadcastRef.current = null;
@@ -92,9 +85,19 @@ export function App() {
   }, [cleanupActivePipelines]);
 
   const handleSubmitTranscript = useCallback(
-    (transcript: string, confidence?: number) => {
+    (
+      transcript: string,
+      confidence?: number,
+      source: 'mic' | 'chip' | 'typed' = 'mic',
+    ) => {
       voice.stopListening();
       voice.cancelSpeech();
+      voice.recordSttDebug({
+        raw: transcript,
+        confidence: confidence ?? null,
+        lang: voice.sttLanguage,
+        source,
+      });
       const parsed = parseVoiceRequest(transcript, confidence);
       setParsedRequest(parsed);
       setPhase('VERIFY');
@@ -104,7 +107,7 @@ export function App() {
 
   const handleStartVoiceCapture = useCallback(() => {
     voice.startCaptureListening((finalTranscript, confidence) => {
-      handleSubmitTranscript(finalTranscript, confidence);
+      handleSubmitTranscript(finalTranscript, confidence, 'mic');
     });
   }, [handleSubmitTranscript, voice]);
 
@@ -141,23 +144,11 @@ export function App() {
     setActiveSearchRequest(uhiSearch);
     setDiscoveredBanks([]);
     setRawStreamEvents([]);
-    setStreamElapsedSec(0);
     setStreamWindowClosed(false);
     setBroadcastRemainingSec(60);
     setBroadcastTimedOut(false);
     remainingSecRef.current = 60;
     setPhase('DISCOVERY_BROADCAST');
-
-    // Track 0.0s -> 15.0s UHI async /on_search discovery window
-    const startedAt = Date.now();
-    streamElapsedTimerRef.current = setInterval(() => {
-      const elapsed = Math.min(15, (Date.now() - startedAt) / 1000);
-      setStreamElapsedSec(elapsed);
-      if (elapsed >= 15 && streamElapsedTimerRef.current !== null) {
-        clearInterval(streamElapsedTimerRef.current);
-        streamElapsedTimerRef.current = null;
-      }
-    }, 200);
 
     // Master 60-second emergency broadcast countdown timer
     masterBroadcastRef.current = startBroadcastSession({
@@ -210,11 +201,6 @@ export function App() {
       },
       onWindowSoftClose: () => {
         setStreamWindowClosed(true);
-        setStreamElapsedSec(15);
-        if (streamElapsedTimerRef.current !== null) {
-          clearInterval(streamElapsedTimerRef.current);
-          streamElapsedTimerRef.current = null;
-        }
       },
     });
   }, [
@@ -257,6 +243,8 @@ export function App() {
       setPhase('PICKUP_TOKEN');
       voice.speak(
         `Soft hold confirmed at ${bankResult.bankName}. 20-minute pickup token ${token.tokenId} ready.`,
+        undefined,
+        'en',
       );
     },
     [activeSearchRequest, cleanupActivePipelines, parsedRequest, voice],
@@ -285,10 +273,11 @@ export function App() {
   }, [discoveredBanks.length, phase]);
 
   return (
-    <div className="min-h-screen bg-black text-slate-50">
-      <div className="max-w-md mx-auto min-h-screen bg-slate-950 text-slate-50 sm:border-x sm:border-slate-800 sm:shadow-2xl flex flex-col">
+    <div className="min-h-screen bg-[#ECEBE6] text-[#111827]">
+      <div className="max-w-[430px] mx-auto min-h-screen bg-[#F7F6F2] text-[#111827] sm:shadow-[0_20px_70px_rgba(15,23,42,0.10)] sm:border-x sm:border-[#E2E1DC] flex flex-col">
         <HeaderBanner
           currentStep={currentStepNumber}
+          ttsEngine={voice.ttsEngine}
           ttsMuted={voice.ttsMuted}
           onToggleMute={voice.toggleTtsMute}
           onReset={handleReset}
@@ -301,12 +290,14 @@ export function App() {
               sttLanguage={voice.sttLanguage}
               onChangeSttLanguage={voice.setSttLanguage}
               isListening={voice.isListening}
+              micLevel={voice.micLevel}
               interimTranscript={voice.interimTranscript}
               voiceError={voice.voiceError}
+              lastSttDebug={voice.lastSttDebug}
               searchLocation={searchLocation}
               onChangeSearchLocation={setSearchLocation}
               onStartListening={handleStartVoiceCapture}
-              onStopListening={voice.stopListening}
+              onStopAndParseNow={voice.stopAndParseNow}
               onSubmitTranscript={handleSubmitTranscript}
             />
           )}
@@ -314,6 +305,8 @@ export function App() {
           {phase === 'VERIFY' && parsedRequest && (
             <SafetyReadbackStep
               parsed={parsedRequest}
+              sttLanguage={voice.sttLanguage}
+              ttsEngine={voice.ttsEngine}
               isListening={voice.isListening}
               isSpeaking={voice.isSpeaking}
               interimTranscript={voice.interimTranscript}
@@ -332,7 +325,6 @@ export function App() {
               searchRequest={activeSearchRequest}
               discoveredBanks={discoveredBanks}
               rawStreamEvents={rawStreamEvents}
-              streamElapsedSec={streamElapsedSec}
               streamWindowClosed={streamWindowClosed}
               broadcastRemainingSec={broadcastRemainingSec}
               broadcastTimedOut={broadcastTimedOut}

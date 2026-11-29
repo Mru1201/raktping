@@ -24,15 +24,15 @@ const TIER_META: Record<
 > = {
   EXACT: {
     title: 'Exact Match',
-    badgeClass: 'bg-emerald-950 text-emerald-200 border border-emerald-500/40',
+    badgeClass: 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]',
   },
   SAFE_ALTERNATIVE: {
     title: 'Safe Clinical Alternative',
-    badgeClass: 'bg-sky-950 text-sky-200 border border-sky-500/40',
+    badgeClass: 'bg-[#F7F6F2] text-[#111827] border border-[#E5E7EB]',
   },
   EMERGENCY_UNIVERSAL: {
     title: 'Emergency Universal Fallback',
-    badgeClass: 'bg-amber-950 text-amber-200 border border-amber-500/40',
+    badgeClass: 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]',
   },
 };
 
@@ -59,17 +59,19 @@ export function CompatibilityDrawer({
   return (
     <section
       aria-label="Clinical blood compatibility matrix"
-      className="rounded-2xl border border-slate-800 bg-slate-900 divide-y divide-slate-800"
+      className="rounded-2xl border border-[#E5E7EB] bg-white divide-y divide-[#E5E7EB] shadow-[0_1px_3px_rgba(17,24,39,0.04)]"
     >
       <div className="p-3.5 space-y-1.5">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
-          <h2 className="text-xs font-bold text-slate-100">
-            Clinical Compatibility Matrix — {BLOOD_GROUP_LABELS[recipientGroup]} •{' '}
+          <ShieldCheck className="h-4 w-4 text-[#047857] shrink-0" aria-hidden="true" />
+          <h2 className="text-xs font-semibold text-[#111827]">
+            Compatibility Guide · {BLOOD_GROUP_LABELS[recipientGroup]} ·{' '}
             {COMPONENT_LABELS[componentCode]}
           </h2>
         </div>
-        <p className="text-xs text-amber-200 leading-relaxed">{disclaimer}</p>
+        <p className="text-xs text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-2.5 py-2 leading-relaxed">
+          {disclaimer}
+        </p>
       </div>
 
       <div className="p-3.5 space-y-3">
@@ -89,12 +91,12 @@ export function CompatibilityDrawer({
                 {groupMatches.map((m) => (
                   <li
                     key={`${tier}-${m.bloodGroupCode}`}
-                    className="flex items-start gap-2 text-xs text-slate-200"
+                    className="flex items-start gap-2 text-xs text-[#4B5563]"
                   >
-                    <span className="shrink-0 rounded-md bg-slate-950 border border-slate-800 px-2 py-0.5 font-mono font-bold text-slate-100 tabular-nums">
+                    <span className="shrink-0 rounded-md bg-[#F7F6F2] border border-[#E5E7EB] px-2 py-0.5 font-mono font-semibold text-[#111827] tabular-nums">
                       {BLOOD_GROUP_LABELS[m.bloodGroupCode]} ({m.bloodGroupCode})
                     </span>
-                    <span className="text-slate-300 leading-snug">{m.clinicalRationale}</span>
+                    <span className="leading-snug">{m.clinicalRationale}</span>
                   </li>
                 ))}
               </ul>

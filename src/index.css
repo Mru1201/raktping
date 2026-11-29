@@ -4,17 +4,17 @@
 
 @layer base {
   :root {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   html,
   body {
-    @apply min-h-screen bg-black text-slate-50 antialiased selection:bg-red-600 selection:text-white;
-    caret-color: #ef4444;
+    @apply min-h-screen bg-[#ECEBE6] font-sans text-[#111827] antialiased selection:bg-[#DC2626] selection:text-white;
+    caret-color: #dc2626;
   }
 
   #root {
-    @apply min-h-screen bg-black text-slate-50;
+    @apply min-h-screen bg-[#ECEBE6] text-[#111827];
   }
 
   button,
@@ -22,11 +22,11 @@
   input,
   select,
   textarea {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F6F2];
   }
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #334155 #020617;
+  scrollbar-color: #d1d5db #f7f6f2;
 }

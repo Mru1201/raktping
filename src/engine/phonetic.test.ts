@@ -3,6 +3,7 @@ import { parseVoiceRequest } from './parser';
 import {
   buildSafetyReadbackScript,
   formatPhoneticBloodGroup,
+  getLocalizedSpokenReadback,
   parseVerbalConfirmation,
   selectPreferredIndianVoice,
 } from './phonetic';
@@ -134,5 +135,53 @@ describe('Phonetic Safety Read-Back & Multilingual Confirmation Engine', () => {
       ]),
     ).toBe(1);
     expect(selectPreferredIndianVoice([{ lang: 'en-AU', name: 'Karen' }])).toBe(0);
+  });
+
+  it('emits localized Devanagari read-back for hi-IN and detected Hindi', () => {
+    const parsed = parseVoiceRequest('दो यूनिट बी पॉजिटिव एसडीपी प्लेटलेट चाहिए मणिपाल');
+    const explicit = getLocalizedSpokenReadback(parsed, 'hi-IN');
+    const autoDetected = getLocalizedSpokenReadback(parsed, 'en-IN');
+
+    expect(explicit.ttsLang).toBe('hi');
+    expect(explicit.isNativeScript).toBe(true);
+    expect(explicit.text).toContain('2 यूनिट');
+    expect(explicit.text).toContain('बी पॉज़िटिव');
+    expect(explicit.text).toContain('कृपया पुष्टि करने के लिए हां बोलें, या बदलने के लिए नहीं बोलें।');
+    expect(autoDetected).toEqual(explicit);
+  });
+
+  it('emits localized Kannada read-back for kn-IN', () => {
+    const parsed = parseVoiceRequest('Bega ondu unit O minus blood beku Koramangala');
+    const localized = getLocalizedSpokenReadback(parsed, 'kn-IN');
+
+    expect(localized.ttsLang).toBe('kn');
+    expect(localized.isNativeScript).toBe(true);
+    expect(localized.text).toContain('1 ಯೂನಿಟ್');
+    expect(localized.text).toContain('ಒ ನೆಗೆಟಿವ್');
+    expect(localized.text).toContain('ದೃಢೀಕರಿಸಲು ಹೌದು ಅಥವಾ ಸರಿ ಎಂದು ಹೇಳಿ, ಬದಲಾಯಿಸಲು ಬೇಡ ಎಂದು ಹೇಳಿ.');
+  });
+
+  it('emits localized Tamil read-back for ta-IN', () => {
+    const parsed = parseVoiceRequest('Udane oru unit AB negative FFP plasma venum St Johns');
+    const localized = getLocalizedSpokenReadback(parsed, 'ta-IN');
+
+    expect(localized.ttsLang).toBe('ta');
+    expect(localized.isNativeScript).toBe(true);
+    expect(localized.text).toContain('1 யூனிட்');
+    expect(localized.text).toContain('ஏ-பி நெகட்டிவ்');
+    expect(localized.text).toContain('உறுதிப்படுத்த ஆம் அல்லது சரி என்று சொல்லுங்கள், மாற்ற வேண்டாம் என்று சொல்லுங்கள்.');
+  });
+
+  it('falls back to English phonetic read-back for en-IN / code-switched requests and handles null group safely', () => {
+    const codeSwitched = parseVoiceRequest('Bhai jaldi do unit B positive SDP platelet chahiye');
+    const enReadback = getLocalizedSpokenReadback(codeSwitched, 'en-IN');
+    expect(enReadback.ttsLang).toBe('en');
+    expect(enReadback.isNativeScript).toBe(false);
+    expect(enReadback.text).toBe(buildSafetyReadbackScript(codeSwitched).spokenText);
+
+    const missingGroup = parseVoiceRequest('need blood urgent');
+    expect(getLocalizedSpokenReadback(missingGroup, 'hi-IN').text).toContain('ब्लड ग्रुप');
+    expect(getLocalizedSpokenReadback(missingGroup, 'kn-IN').text).toContain('ರಕ್ತದ ಗುಂಪು');
+    expect(getLocalizedSpokenReadback(missingGroup, 'ta-IN').text).toContain('இரத்த வகை');
   });
 });

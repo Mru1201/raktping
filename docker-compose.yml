@@ -1,8 +1,17 @@
 services:
+  tts:
+    build:
+      context: ./tts-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+
   raktping:
     build:
       context: .
       dockerfile: Dockerfile
     ports:
       - "3000:80"
+    depends_on:
+      tts:
+        condition: service_healthy
     restart: unless-stopped
