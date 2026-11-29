@@ -229,13 +229,23 @@ export interface BengaluruBloodBankFixture {
   stock: BengaluruBloodBankStockEntry[];
 }
 
-export interface UHIItem {
-  id: string;
+export interface UHICategory {
+  id: ComponentCode;
   descriptor: {
     code: ComponentCode;
     name: string;
   };
+}
+
+export interface UHIItem {
+  id: string;
+  descriptor: {
+    code: Exclude<BloodGroupCode, '-1'>;
+    name: string;
+  };
+  category_id: ComponentCode;
   fulfillment_id: string;
+  location_id?: string;
   price?: {
     currency: 'INR';
     value: string;
@@ -259,6 +269,11 @@ export interface UHIItem {
 export interface UHIFulfillment {
   id: string;
   type: typeof UHI_FULFILLMENT_TYPE;
+  state: {
+    descriptor: {
+      code: RawUHIAvailability;
+    };
+  };
   contact?: {
     phone: string;
   };
@@ -286,6 +301,7 @@ export interface UHIProvider {
       area_code: string;
     };
   }>;
+  categories: UHICategory[];
   fulfillments: UHIFulfillment[];
   items: UHIItem[];
   tags?: {
@@ -349,39 +365,45 @@ export type BroadcastStatus =
   | 'NO_ANSWER';
 
 export interface DiscoveredBankResult {
+  bankId: string;
+  hfrId: string;
+  bankName: string;
   bank: BengaluruBloodBankFixture;
   providerPayload: UHIProvider;
   matchedBloodGroupCode: Exclude<BloodGroupCode, '-1'>;
   matchedComponentCode: ComponentCode;
   compatibilityTier: CompatibilityTier;
   compatibilityRationale: string;
-  availableUnits: number;
-  expiringWithin48hUnits?: number;
-  distanceKm: number;
-  estimatedDriveMinutes: number;
-  indicativeUnitFeeInr: number;
+  indicativeUnits: number;
+  rawAvailability: RawUHIAvailability;
+  availability: NormalizedAvailability;
+  expiringWithin48hUnits: number;
+  distanceKm: number | null;
+  indicativeFeeInr: number;
+  priorityScore: number;
+  arrivedAtMs: number;
   broadcastStatus: BroadcastStatus;
-  discoveredAtMs: number;
+  statusNote?: string;
 }
 
 export interface ClinicalChecklistItem {
   id: string;
   label: string;
-  detail: string;
-  mandatory: boolean;
-  checked: boolean;
+  required: boolean;
+  conditionalAdvisory?: boolean;
 }
 
 export interface SoftHoldToken {
   tokenId: string;
   transactionId: string;
-  issuedAtIso: string;
+  createdAtIso: string;
   expiresAtIso: string;
   holdDurationMinutes: number;
   isSimulatedHold: true;
   bankId: string;
   bankName: string;
   hfrId: string;
+  bankArea: string;
   bankAddress: string;
   bankPhone: string;
   bankGps: { lat: number; lng: number };
@@ -389,9 +411,10 @@ export interface SoftHoldToken {
   componentCode: ComponentCode;
   compatibilityTier: CompatibilityTier;
   unitsHeld: number;
-  indicativeTotalFeeInr: number;
+  estimatedFeeInr: number;
+  estimatedTotalFeeInr: number;
   freeIssueEligible: boolean;
+  feePolicyNote: string;
   showSdpReplacementAdvisory: boolean;
-  sdpAdvisoryNote?: string;
   checklist: ClinicalChecklistItem[];
 }
