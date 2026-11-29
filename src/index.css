@@ -3,12 +3,30 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: dark;
+  }
+
   html,
   body {
-    @apply min-h-screen bg-slate-950 text-slate-50 antialiased selection:bg-red-600 selection:text-white;
+    @apply min-h-screen bg-black text-slate-50 antialiased selection:bg-red-600 selection:text-white;
+    caret-color: #ef4444;
   }
 
   #root {
-    @apply min-h-screen bg-slate-950 text-slate-50;
+    @apply min-h-screen bg-black text-slate-50;
   }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950;
+  }
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 #020617;
 }
