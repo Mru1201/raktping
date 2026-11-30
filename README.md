@@ -1,89 +1,85 @@
-# RaktPing — 60-Second Emergency Blood Dispatch (Bengaluru MVP)
+# RaktPing
 
-**RaktPing** is a zero-key, voice-first emergency blood and component dispatch PWA for India, built for **the quintessential panicked attendee**. It takes a stressed family attendant from a multilingual voice request (English, Kannada, Hindi, Tamil, or code-switched speech) through an audible safety read-back, progressive **ABDM UHI v1** discovery, and a 60-second parallel counter broadcast to a 20-minute pickup pass.
+RaktPing is a voice-first emergency blood and component lookup app for Bengaluru, built for Scaler x Wispr Round 2. It parses spoken requests in English, Kannada, Hindi, and Tamil (including Kanglish, Hinglish, and Tanglish), reads the blood group back phonetically before broadcasting, streams ABDM UHI v1 discovery responses, and issues a 20-minute pickup pass with a clinical counter checklist.
 
-> [!IMPORTANT]
-> **Simulation Disclosure (MVP):** All 8 Bengaluru blood bank centres, stock counts, synthetic counter phone numbers (`+91-80-4100-0101` through `+91-80-4100-0108`), and 20-minute soft-hold confirmations run on a **Simulated Dispatch Engine (`MockUHIAdapter`)**. Facility records faithfully model ABDM UHI v1 (`nic2008:86906`, `v0.7.1`) envelopes and Bengaluru 2026 regulatory metadata (`hfr_id`, `NABH`/`NQAS`, `MNAT`/`ELISA`, NBTC fee caps, and free-issue eligibility).
+Note: all blood bank inventory, phone numbers (`+91-80-4100-0101` to `+91-80-4100-0108`), and 20-minute holds are simulated via `MockUHIAdapter`. Nothing dials or reserves a real blood bank.
 
----
-
-## Zero-Key Quick Start (Single Command)
-
-No API keys, cloud accounts, or `.env` file are required.
+## Quick start
 
 ```bash
-git clone <repo-url> && cd raktping
+git clone https://github.com/Mru1201/raktping.git
+cd raktping
 docker compose up --build
-# Open http://localhost:3000
 ```
 
-Docker Compose boots two zero-key containers:
-1. `raktping` — Nginx serving the Vite/React PWA on `http://localhost:3000` and proxying `/api/tts/*`.
-2. `tts` — CPU-only FastAPI + **Piper ONNX** neural TTS sidecar (`tts-service/`, models baked in at image build time).
+No `.env` file or API keys are needed; the app runs at `http://localhost:3000`, and Piper ONNX TTS runs behind Nginx at `/api/tts/healthz` (`en`, `hi`, `kn`, `ta`).
 
-Verify both services:
-```bash
-curl -f http://localhost:3000/healthz
-# ok
-
-curl -f http://localhost:3000/api/tts/healthz
-# {"status":"ok","engine":"piper-onnx","voices":["en","hi","kn","ta"],...}
-```
-
-### Local Development & Test Commands
+For local development and unit tests without Docker:
 
 ```bash
-npm install
-npm test        # Runs Vitest (81 unit tests across 6 suites)
-npm run build   # Strict tsc -b + Vite production bundle
-npm run dev     # Vite dev server on http://localhost:5173
+npm install && npm test   # runs 81 Vitest tests across 6 suites
+npm run build             # runs tsc -b and vite build
 ```
 
----
+## Trying it out
 
-## Testing Without a Microphone (Judge Mode)
+- **With a mic (Chrome on `localhost`):** tap the mic button and speak (for example, `"Bhai jaldi do unit B positive SDP platelet chahiye Manipal ke paas"` or `"Zero minus two bags packed red cells urgent"`). Piper reads back the parsed group phonetically with half-duplex mic pause so TTS audio cannot re-trigger speech recognition.
+- **Without a mic / non-Chrome:** click any of the 4 sample voice chips below the mic button (Kanglish, Hinglish, Tanglish, English) or type/dictate with Wispr Flow in the bottom input. All three inputs run through the same parser, TTS read-back, and broadcast pipeline.
+- **Protocol check:** open `UHI v1 JSON` on the discovery screen to inspect the outbound `/search` request and async `/on_search` callbacks (`nic2008:86906`, `v0.7.1`, `BloodStock`).
 
-Headless browsers and noisy rooms need zero microphone setup:
+## What works today vs. production roadmap
 
-1. **4 Clickable Sample Voice Chips** directly below the mic button run the exact same parser, neural TTS safety read-back, `/on_search` stream, and 60s counter broadcast pipeline:
-   - **Kanglish (`1u O-Ve · Koramangala`):** `"Bega ondu unit O minus blood beku Koramangala"` — tests PRBC default guardrail.
-   - **Hinglish (`2u B+Ve SDP · Manipal`):** `"Bhai jaldi do unit B positive SDP platelet chahiye Manipal ke paas"` — triggers platelet `<48h` expiry priority + conditional SDP replacement-donor advisory.
-   - **Tanglish (`1u AB-Ve FFP · St Johns`):** `"Udane oru unit AB negative FFP plasma venum St Johns"` — demonstrates reversed FFP plasma compatibility (`AB` universal donor).
-   - **English STT Repair (`2u O-Ve RBC`):** `"Zero minus two bags packed red cells urgent"` — repairs ASR `"zero minus"` -> `O-Ve` (`16`).
-2. **Wispr Flow / Manual Dictation Bar** at the bottom of Step 1 accepts pasted or dictated text.
-3. **UHI v1 JSON Inspector & Compatibility Guide** on Steps 3–4 expose raw `/search` and progressive `/on_search` protocol payloads alongside donor compatibility rules.
+| Area | Works today (local Round 2 build) | Production roadmap |
+| :--- | :--- | :--- |
+| Voice intake | Browser Web Speech API, Wispr-ready dictation input, and 4 sample chips | Wispr Voice Interface API + Project Vaani `SraVaani-1.0` for noisy Indic speech |
+| Voice read-back | Offline Piper ONNX TTS sidecar (`en_US-lessac-medium`, `hi_IN-rohan-medium`, `kn_IN-google-medium`, `ta_IN-google-medium`) + browser fallback | Streaming PSTN / WebRTC audio prompts |
+| Parser & clinical safety | Deterministic EN/KN/HI/TA ABDM UHI v1 parser, missing-Rh refusal, RBC/WB/FFP/Platelet compatibility (including Bombay `Oh` anti-H exclusion) | Medical Officer cross-match sign-off hooks |
+| Blood bank discovery (Layer 1) | `MockUHIAdapter` over 8 Bengaluru facilities (NABH/NQAS, MNAT/ELISA, NBTC caps, async 1.4s–13.4s `/on_search`) | Live ABDM UHI Gateway (Ed25519 signing + HTTPS `consumer_uri` webhook) |
+| Counter hold (Layer 2) | Simulated 60s parallel broadcast, platelet `<48h` expiry ranking, 20-min pickup token + conditional SDP (`14`) checklist | Bolna AI 3-Way Warm Bridge for outbound counter verification |
 
----
+## Code layout
 
-## Key Engineering Highlights
-
-- **81 Vitest Unit Tests (6 Suites):** Covering deterministic parsing (`parser.test.ts`), transfusion compatibility (`compatibility.test.ts`), phonetic/native-script safety read-back (`phonetic.test.ts`), Bengaluru fixtures (`bengaluruBloodBanks.test.ts`), async `/on_search` streaming (`MockUHIAdapter.test.ts`), and 60s broadcast ranking/tokens (`broadcastEngine.test.ts`).
-- **Offline CPU Neural TTS Sidecar:** Pre-baked Piper ONNX voices (`en_US-lessac-medium`, `hi_IN-rohan-medium`, `kn_IN-google-medium`, `ta_IN-google-medium`) with a 2-slot LRU cache and transparent fallback to `window.speechSynthesis`.
-- **Strict ABDM UHI v1 Contracts:** Full numeric `BloodGroupCode` (`11`–`23`, `-1`) & `ComponentCode` (`11`–`30`) support, `Not Available` normalization, `GPS_RADIUS` (`15 km`/`25 km`), and Karnataka/Bengaluru Urban `STATE_DISTRICT` (`29`/`572`) fallback.
-- **Clinical Safety First:** Rh-missing requests require explicit clarification, RBC vs. FFP plasma compatibility is strictly separated, Bombay (`Oh`) phenotype isolates `O-Ve` donors, and half-duplex audio stops mic capture + `AnalyserNode` metering before read-back.
-- **Swiss Clinical Emergency Light UI:** Daylight-readable `#F7F6F2` mobile sheet (`max-w-[430px]`) using `Inter` + `JetBrains Mono` (`tabular-nums`), single surgical crimson primary action per screen, and boarding-pass pickup clarity.
-
----
-
-## Project Structure
+```mermaid
+flowchart LR
+    In["Mic / Sample Chip / Dictation"] --> Parser["parser.ts (UHI v1 codes)"]
+    Parser --> Readback["phonetic.ts + Piper ONNX TTS"]
+    Readback --> L1["MockUHIAdapter (/on_search stream)"]
+    L1 --> L2["broadcastEngine.ts + compatibility.ts"]
+    L2 --> Pass["20-min Pickup Pass + Checklist"]
+```
 
 ```text
 raktping/
 ├── src/
-│   ├── adapters/            # DiscoveryAdapter contract + MockUHIAdapter (/on_search stream)
-│   ├── components/          # 5-step Swiss Clinical UI (VoiceCapture -> PickupToken)
-│   ├── data/                # 8 Bengaluru 2026 blood bank fixtures + 4 Sample Voice Chips
-│   ├── engine/              # parser.ts, compatibility.ts, phonetic.ts, broadcastEngine.ts
-│   ├── hooks/               # useVoiceDispatch.ts (Piper/Browser TTS, half-duplex STT, mic meter)
-│   └── types/               # Strict ABDM UHI v1 TypeScript contracts (uhi.ts)
-├── tts-service/             # FastAPI + Piper ONNX neural TTS microservice & voice downloader
-├── docs/
-│   └── architecture.md      # Protocol details, clinical guardrails, and live ABDM UHI upgrade path
-├── public/                  # PWA manifest & icon
-├── Dockerfile               # Multi-stage Node 20 -> Nginx 1.27 build
-├── docker-compose.yml       # Zero-key full stack (raktping :3000 + tts :5050)
-├── nginx.conf               # SPA routing, /healthz, and /api/tts/* proxy
-└── .env.example             # Optional future production variables (zero keys needed now)
+│   ├── types/uhi.ts                 # ABDM UHI v1 types, numeric blood/component codes, and envelopes
+│   ├── data/bengaluruBloodBanks.ts  # 8 simulated Bengaluru blood bank fixtures, GPS, and NBTC caps
+│   ├── engine/
+│   │   ├── parser.ts                # Deterministic multilingual parser and Rh / Hindi-"do" guards
+│   │   ├── compatibility.ts         # RBC, Whole Blood, FFP plasma, platelet, and Bombay Oh rules
+│   │   ├── phonetic.ts              # Indian-English phonetic and HI/KN/TA native-script read-back
+│   │   └── broadcastEngine.ts       # 60s counter state machine, platelet expiry ranker, 20-min token
+│   ├── adapters/
+│   │   ├── DiscoveryAdapter.ts      # Pluggable ABDM UHI gateway interface
+│   │   └── MockUHIAdapter.ts        # Async /on_search stream simulator (GPS radius & District 572)
+│   ├── hooks/useVoiceDispatch.ts    # Piper/browser TTS client, half-duplex mic guard, audio level meter
+│   └── components/                  # 5-step mobile dispatch UI
+└── tts-service/
+    ├── app.py                       # FastAPI /healthz, /voices, and /synthesize with 2-voice LRU cache
+    └── download_voices.py           # Build-time Piper ONNX model fetcher and manifest writer
 ```
 
-For full protocol mappings, two-layer architecture rationale, and the live ABDM EUA / Project Vaani STT roadmap, see [docs/architecture.md](docs/architecture.md).
+Protocol details, code tables, and clinical safety rules are documented in [docs/architecture.md](docs/architecture.md).
+
+## Environment variables
+
+`docker-compose.yml` reads zero environment variables; every key in `.env.example` is optional and unused in local mock mode.
+
+| Variable | Required | When unset |
+| :--- | :--- | :--- |
+| `ABDM_UHI_GATEWAY_URL` | No | Uses in-process `MockUHIAdapter` over the 8 Bengaluru fixtures |
+| `ABDM_EUA_ID` | No | Uses default local consumer ID in `buildUHISearchRequest()` |
+| `ABDM_EUA_CONSUMER_URI` | No | Streams simulated `/on_search` callbacks locally in memory |
+| `ABDM_ED25519_PRIVATE_KEY_PATH` | No | Skips HTTP signature headers in local simulation |
+| `WISPR_API_KEY` | No | Uses browser Web Speech API, sample chips, and dictation input |
+| `BOLNA_API_KEY` | No | Uses simulated 60s counter state machine and `tel:` links |
+| `STT_SIDECAR_URL` | No | Uses browser `SpeechRecognition` (`en-IN`, `kn-IN`, `hi-IN`, `ta-IN`) |
