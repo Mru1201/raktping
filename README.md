@@ -2,6 +2,8 @@
 
 RaktPing is a voice-first emergency blood and component lookup app for Bengaluru, built for Scaler x Wispr Round 2. It parses spoken requests in English, Kannada, Hindi, and Tamil (including Kanglish, Hinglish, and Tanglish), reads the blood group back phonetically before broadcasting, streams ABDM UHI v1 discovery responses, and issues a 20-minute pickup pass with a clinical counter checklist.
 
+Demo video: https://youtu.be/C6AAhEeDvvI
+
 Note: all blood bank inventory, phone numbers (`+91-80-4100-0101` to `+91-80-4100-0108`), and 20-minute holds are simulated via `MockUHIAdapter`. Nothing dials or reserves a real blood bank.
 
 ## Quick start
