@@ -34,6 +34,8 @@ const BANK_BEHAVIOR_MAP = Object.fromEntries(
   BENGALURU_BLOOD_BANKS.map((b) => [b.id, b.simulated_response_behavior]),
 );
 
+const HAS_LIVE_RELAY = Boolean(import.meta.env.VITE_RELAY_URL?.trim());
+
 export function App() {
   const adapter = useMemo(() => new MockUHIAdapter(), []);
   const voice = useVoiceDispatch();
@@ -268,17 +270,20 @@ export function App() {
   const currentStepNumber: DispatchStepNumber = useMemo(() => {
     if (phase === 'CAPTURE') return 1;
     if (phase === 'VERIFY') return 2;
-    if (phase === 'PICKUP_TOKEN') return 5;
-    return discoveredBanks.length === 0 ? 3 : 4;
-  }, [discoveredBanks.length, phase]);
+    if (phase === 'PICKUP_TOKEN') return 4;
+    return 3;
+  }, [phase]);
+
+  const broadcastElapsedSec = Math.max(0, 60 - broadcastRemainingSec);
 
   return (
-    <div className="min-h-screen bg-[#ECEBE6] text-[#111827]">
-      <div className="max-w-[430px] mx-auto min-h-screen bg-[#F7F6F2] text-[#111827] sm:shadow-[0_20px_70px_rgba(15,23,42,0.10)] sm:border-x sm:border-[#E2E1DC] flex flex-col">
+    <div className="min-h-screen bg-[#E6ECF3] text-text-primary">
+      <div className="max-w-[390px] mx-auto min-h-screen bg-surface text-text-primary sm:shadow-[0_20px_70px_rgba(15,23,42,0.10)] sm:border-x sm:border-border-subtle flex flex-col">
         <HeaderBanner
           currentStep={currentStepNumber}
           ttsEngine={voice.ttsEngine}
           ttsMuted={voice.ttsMuted}
+          hasLiveRelay={HAS_LIVE_RELAY}
           onToggleMute={voice.toggleTtsMute}
           onReset={handleReset}
         />
@@ -288,6 +293,7 @@ export function App() {
             <VoiceCaptureStep
               sttSupported={voice.sttSupported}
               sttLanguage={voice.sttLanguage}
+              hasLiveRelay={HAS_LIVE_RELAY}
               onChangeSttLanguage={voice.setSttLanguage}
               isListening={voice.isListening}
               micLevel={voice.micLevel}
@@ -305,6 +311,7 @@ export function App() {
           {phase === 'VERIFY' && parsedRequest && (
             <SafetyReadbackStep
               parsed={parsedRequest}
+              searchLocation={searchLocation}
               sttLanguage={voice.sttLanguage}
               ttsEngine={voice.ttsEngine}
               isListening={voice.isListening}
@@ -327,7 +334,9 @@ export function App() {
               rawStreamEvents={rawStreamEvents}
               streamWindowClosed={streamWindowClosed}
               broadcastRemainingSec={broadcastRemainingSec}
+              broadcastElapsedSec={broadcastElapsedSec}
               broadcastTimedOut={broadcastTimedOut}
+              hasLiveRelay={HAS_LIVE_RELAY}
               onConfirmBankManually={handleConfirmBankManually}
               onLockSoftHold={handleLockSoftHold}
             />

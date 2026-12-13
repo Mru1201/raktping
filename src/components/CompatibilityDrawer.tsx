@@ -24,15 +24,15 @@ const TIER_META: Record<
 > = {
   EXACT: {
     title: 'Exact Match',
-    badgeClass: 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]',
+    badgeClass: 'bg-verified-surface text-on-verified-surface border border-verified-border',
   },
   SAFE_ALTERNATIVE: {
     title: 'Safe Clinical Alternative',
-    badgeClass: 'bg-[#F7F6F2] text-[#111827] border border-[#E5E7EB]',
+    badgeClass: 'bg-surface-muted text-on-surface-muted border border-border-subtle',
   },
   EMERGENCY_UNIVERSAL: {
     title: 'Emergency Universal Fallback',
-    badgeClass: 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]',
+    badgeClass: 'bg-calling-surface text-on-calling-surface border border-calling-border',
   },
 };
 
@@ -59,17 +59,17 @@ export function CompatibilityDrawer({
   return (
     <section
       aria-label="Clinical blood compatibility matrix"
-      className="rounded-2xl border border-[#E5E7EB] bg-white divide-y divide-[#E5E7EB] shadow-[0_1px_3px_rgba(17,24,39,0.04)]"
+      className="rounded-2xl border border-border-subtle bg-surface-card divide-y divide-border-subtle shadow-breeze-card"
     >
-      <div className="p-3.5 space-y-1.5">
+      <div className="p-3.5 space-y-2">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="h-4 w-4 text-[#047857] shrink-0" aria-hidden="true" />
-          <h2 className="text-xs font-semibold text-[#111827]">
+          <ShieldCheck className="h-4 w-4 text-verified shrink-0" aria-hidden="true" />
+          <h2 className="font-title text-xs font-bold text-text-primary">
             Compatibility Guide · {BLOOD_GROUP_LABELS[recipientGroup]} ·{' '}
             {COMPONENT_LABELS[componentCode]}
           </h2>
         </div>
-        <p className="text-xs text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-2.5 py-2 leading-relaxed">
+        <p className="text-xs text-on-calling-surface bg-calling-surface border border-calling-border rounded-xl px-3 py-2 leading-relaxed">
           {disclaimer}
         </p>
       </div>
@@ -83,7 +83,7 @@ export function CompatibilityDrawer({
           return (
             <div key={tier} className="space-y-1.5">
               <span
-                className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                className={`inline-block rounded-full px-2.5 py-0.5 font-label text-label-sm ${meta.badgeClass}`}
               >
                 {meta.title}
               </span>
@@ -91,9 +91,9 @@ export function CompatibilityDrawer({
                 {groupMatches.map((m) => (
                   <li
                     key={`${tier}-${m.bloodGroupCode}`}
-                    className="flex items-start gap-2 text-xs text-[#4B5563]"
+                    className="flex items-start gap-2 text-xs text-text-secondary"
                   >
-                    <span className="shrink-0 rounded-md bg-[#F7F6F2] border border-[#E5E7EB] px-2 py-0.5 font-mono font-semibold text-[#111827] tabular-nums">
+                    <span className="shrink-0 rounded-md bg-surface-muted border border-border-subtle px-2 py-0.5 font-mono font-bold text-text-primary tabular-nums">
                       {BLOOD_GROUP_LABELS[m.bloodGroupCode]} ({m.bloodGroupCode})
                     </span>
                     <span className="leading-snug">{m.clinicalRationale}</span>

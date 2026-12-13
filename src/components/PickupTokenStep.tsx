@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
-  Check,
+  CheckCircle2,
+  Circle,
   Navigation,
   Phone,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   BLOOD_GROUP_LABELS,
   COMPONENT_LABELS,
   type SoftHoldToken,
 } from '../types/uhi';
+import { PickupPassQr } from './PickupPassQr';
 
 interface PickupTokenStepProps {
   token: SoftHoldToken;
@@ -43,113 +46,115 @@ export function PickupTokenStep({ token, onStartNewRequest }: PickupTokenStepPro
   };
 
   const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${token.bankGps.lat},${token.bankGps.lng}`;
+  const qrPayload = `${token.tokenId}|${token.bankId}|${token.hfrId}|${token.bloodGroupCode}|${token.componentCode}`;
 
   return (
-    <div className="flex-1 px-4 py-5 space-y-4">
-      {/* Airport Boarding-Pass Clarity Card */}
-      <section
+    <div className="flex-1 px-4 py-4 flex flex-col gap-4">
+      {/* Bold Coral-Crimson Hero Pass Card with Ticket-Stub Notches */}
+      <article
         aria-label="Locked 20-minute soft-hold pickup pass"
-        className="overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_2px_10px_rgba(17,24,39,0.06)] divide-y divide-[#E5E7EB]"
+        className="relative bg-primary text-on-primary rounded-2xl p-5 flex flex-col gap-3 overflow-hidden shadow-breeze-hero"
       >
-        <div className="h-1.5 w-full bg-[#047857]" aria-hidden="true" />
+        <span
+          className="absolute -left-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-surface"
+          aria-hidden="true"
+        />
+        <span
+          className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-surface"
+          aria-hidden="true"
+        />
 
-        <div className="p-4 flex items-start justify-between gap-3">
-          <div className="space-y-1">
-            <span className="inline-flex items-center rounded-md bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 text-[11px] font-semibold tracking-wide text-[#047857]">
-              20-MIN SOFT HOLD
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col gap-2 min-w-0">
+            <span
+              data-testid="soft-hold-countdown"
+              role="status"
+              className="self-start inline-flex items-center px-3 py-1 rounded-full bg-surface-card text-primary font-mono text-mono-sm tabular-nums"
+            >
+              {formatMmSs(remainingSec)} MIN HOLD
             </span>
+
             <p
               data-testid="soft-hold-token-id"
-              className="text-2xl font-bold font-mono tracking-tight text-[#111827] tabular-nums"
+              className="font-mono text-mono-lg text-on-primary tabular-nums"
             >
               {token.tokenId}
             </p>
+
+            <p className="font-body text-body-sm text-on-primary">
+              {token.unitsHeld} {token.unitsHeld === 1 ? 'Unit' : 'Units'} ·{' '}
+              {BLOOD_GROUP_LABELS[token.bloodGroupCode]} {COMPONENT_LABELS[token.componentCode]} ·{' '}
+              {token.bankName}
+            </p>
+
+            <p className="text-[11px] font-mono text-on-primary/85 tabular-nums">
+              HFR ID: {token.hfrId} · {token.bankArea}
+            </p>
           </div>
 
-          <div className="text-right tabular-nums space-y-0.5">
-            <span className="block text-[11px] font-medium text-[#6B7280]">Expires in</span>
-            <p
-              data-testid="soft-hold-countdown"
-              className="text-2xl font-bold font-mono text-[#047857]"
+          <div className="flex flex-col items-center gap-1 shrink-0">
+            <div
+              className="bg-surface-card p-2 rounded-xl"
+              aria-label={`Counter pickup QR code for ${token.tokenId}`}
             >
-              {formatMmSs(remainingSec)}
-            </p>
+              <PickupPassQr
+                payload={qrPayload}
+                label={`QR Code for pickup token ${token.tokenId} at ${token.bankName}`}
+              />
+            </div>
+            <span className="font-label text-label-sm text-on-primary">Show at Counter</span>
           </div>
         </div>
+      </article>
 
-        {/* Blood Request Band */}
-        <div className="px-4 py-3 bg-[#F7F6F2]/70 flex items-center gap-2.5 flex-wrap">
-          <span className="rounded-md bg-[#DC2626] px-2.5 py-0.5 text-sm font-bold text-white tabular-nums">
-            {BLOOD_GROUP_LABELS[token.bloodGroupCode]}
-          </span>
-          <span className="text-sm font-semibold text-[#111827] tabular-nums">
-            {token.unitsHeld} {token.unitsHeld === 1 ? 'Unit' : 'Units'}
-          </span>
-          <span className="text-sm text-[#4B5563]">
-            · {COMPONENT_LABELS[token.componentCode]}
-          </span>
-        </div>
-
-        {/* Bank Address & NBTC Fee Summary */}
-        <div className="p-4 space-y-2.5">
-          <div className="space-y-1">
-            <h1 className="text-base font-semibold text-[#111827]">{token.bankName}</h1>
-            <p className="text-xs text-[#4B5563] leading-relaxed">{token.bankAddress}</p>
-            <p className="text-xs font-mono text-[#6B7280] tabular-nums">
-              HFR ID: {token.hfrId}
-            </p>
-          </div>
-
-          <div className="pt-2 border-t border-[#E5E7EB] flex items-center justify-between gap-2 text-xs tabular-nums">
-            <span className="font-semibold text-[#111827]">
-              Indicative Cap: ₹{token.estimatedTotalFeeInr.toLocaleString('en-IN')}
-            </span>
-            {token.freeIssueEligible && (
-              <span className="font-medium text-[#047857]">
-                Free issue eligible
-              </span>
-            )}
-          </div>
-        </div>
+      {/* Emerald Fee & Compliance Strip Card */}
+      <section className="bg-verified-surface rounded-2xl border border-verified-border px-4 py-3 flex items-center gap-2.5">
+        <ShieldCheck className="h-5 w-5 text-on-verified-surface shrink-0" aria-hidden="true" />
+        <p className="font-label text-label-md text-on-verified-surface tabular-nums">
+          NBTC Regulated Cap: ₹{token.estimatedFeeInr.toLocaleString('en-IN')}/unit
+          {token.freeIssueEligible ? ' · Govt Thalassemia / BPL Free-Issue Eligible' : ''}
+        </p>
       </section>
 
-      {/* Clean Action Hierarchy: Crimson Maps CTA + Dark-Ink Outline Call */}
-      <div className="space-y-2.5">
+      {/* Two Side-by-Side Action Buttons */}
+      <section className="grid grid-cols-2 gap-3">
         <a
           href={googleMapsUrl}
           target="_blank"
           rel="noopener noreferrer"
           data-testid="open-google-maps-btn"
-          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] px-4 text-[15px] font-semibold text-white transition-colors duration-150"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[52px] px-3 rounded-xl bg-primary text-on-primary hover:bg-primary-hover active:scale-[0.99] font-label text-label-lg whitespace-nowrap transition-colors duration-state-change"
         >
-          <Navigation className="h-4 w-4" aria-hidden="true" />
-          <span>Navigate in Google Maps</span>
+          <Navigation className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Navigate in Maps</span>
         </a>
 
         <a
           href={`tel:${token.bankPhone}`}
           data-testid="call-counter-btn"
-          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#111827] bg-white hover:bg-neutral-100 px-4 text-sm font-semibold text-[#111827] transition-colors duration-150"
+          className="inline-flex items-center justify-center gap-1.5 min-h-[52px] px-3 rounded-xl bg-dark-action text-on-dark-action hover:opacity-90 active:scale-[0.99] font-label text-label-lg whitespace-nowrap transition-opacity duration-state-change"
         >
-          <Phone className="h-4 w-4" aria-hidden="true" />
-          <span>Call Blood Bank ({token.bankPhone})</span>
+          <Phone className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Call Counter Desk</span>
         </a>
-      </div>
+      </section>
 
-      {/* Bring to Counter Checklist */}
-      <section
-        aria-label="Bring to Counter"
+      {/* Compact White Checklist Card */}
+      <article
+        aria-label="Bring to Blood Bank Counter"
         data-testid="clinical-handoff-checklist"
-        className="rounded-2xl border border-[#E5E7EB] bg-white shadow-[0_1px_3px_rgba(17,24,39,0.04)] divide-y divide-[#E5E7EB] overflow-hidden"
+        className="bg-surface-card rounded-2xl border border-border-subtle p-4 flex flex-col gap-3 shadow-breeze-card"
       >
-        <div className="px-4 py-3 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#111827]">Bring to Counter</h2>
-          <span className="text-xs text-[#6B7280] tabular-nums">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-title text-title-md text-text-primary">
+            Bring to Blood Bank Counter
+          </h2>
+          <span className="font-label text-label-sm text-text-muted tabular-nums">
             {token.showSdpReplacementAdvisory ? '3 items' : '2 items'}
           </span>
         </div>
 
-        <div className="divide-y divide-[#E5E7EB]">
+        <ul className="flex flex-col gap-2.5">
           {token.checklist.map((item) => {
             const isChecked = Boolean(checkedIds[item.id]);
             const isSdpAdvisory = Boolean(item.conditionalAdvisory);
@@ -158,87 +163,64 @@ export function PickupTokenStep({ token, onStartNewRequest }: PickupTokenStepPro
               return null;
             }
 
-            if (isSdpAdvisory) {
-              return (
+            return (
+              <li key={item.id}>
                 <button
-                  key={item.id}
                   type="button"
                   role="checkbox"
                   aria-checked={isChecked}
                   data-testid={`checklist-item-${item.id}`}
                   onClick={() => toggleItem(item.id)}
-                  className="w-full p-3.5 text-left flex items-start gap-3 bg-[#FFFBEB] border-l-4 border-[#D97706] hover:bg-amber-100/60 transition-colors duration-150"
+                  className={`w-full text-left flex items-start gap-3 rounded-xl p-2.5 transition-colors duration-state-change ${
+                    isSdpAdvisory
+                      ? 'bg-calling-surface border border-calling-border hover:bg-amber-100/60'
+                      : 'hover:bg-surface-muted/70'
+                  }`}
                 >
-                  <span
-                    className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                      isChecked
-                        ? 'bg-[#047857] border-[#047857] text-white'
-                        : 'border-[#D97706] bg-white'
-                    }`}
-                  >
-                    {isChecked && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                  </span>
+                  {isChecked ? (
+                    <CheckCircle2
+                      className="h-5 w-5 text-verified shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Circle
+                      className={`h-5 w-5 shrink-0 mt-0.5 ${
+                        isSdpAdvisory ? 'text-calling' : 'text-verified'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
 
                   <div className="space-y-0.5 flex-1">
-                    <p className="text-xs font-semibold text-[#B45309]">
-                      SDP Replacement Donor Advisory
-                    </p>
-                    <p
-                      className={`text-xs leading-relaxed ${
-                        isChecked ? 'line-through text-[#6B7280]' : 'text-[#111827]'
+                    {isSdpAdvisory && (
+                      <span className="block font-label text-label-sm uppercase text-calling-text">
+                        SDP Replacement Donor Advisory
+                      </span>
+                    )}
+                    <span
+                      className={`block font-body text-body-md leading-snug ${
+                        isChecked ? 'line-through text-text-muted' : 'text-text-primary'
                       }`}
                     >
                       {item.label}
-                    </p>
+                    </span>
                   </div>
                 </button>
-              );
-            }
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="checkbox"
-                aria-checked={isChecked}
-                data-testid={`checklist-item-${item.id}`}
-                onClick={() => toggleItem(item.id)}
-                className="w-full p-3.5 text-left flex items-start gap-3 hover:bg-neutral-50 transition-colors duration-150"
-              >
-                <span
-                  className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                    isChecked
-                      ? 'bg-[#047857] border-[#047857] text-white'
-                      : 'border-[#D1D5DB] bg-white'
-                  }`}
-                >
-                  {isChecked && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-                </span>
-
-                <div className="space-y-0.5 flex-1">
-                  <p
-                    className={`text-xs font-medium leading-relaxed ${
-                      isChecked ? 'line-through text-[#6B7280]' : 'text-[#111827]'
-                    }`}
-                  >
-                    {item.label}
-                  </p>
-                  <p className="text-[11px] text-[#6B7280]">Required</p>
-                </div>
-              </button>
+              </li>
             );
           })}
-        </div>
-      </section>
+        </ul>
+      </article>
 
-      <p className="text-center text-[11px] text-[#6B7280] leading-relaxed px-2">
-        Simulated Round 2 soft hold — live deployment connects to ABDM UHI e-RaktKosh HSPA.
+      <p className="text-center text-[11px] text-text-muted leading-relaxed px-2">
+        Simulated Round 2 soft hold ({token.bankAddress} · {token.bankPhone}) — live deployment
+        connects to ABDM UHI e-RaktKosh HSPA.
       </p>
 
       <button
         type="button"
         onClick={onStartNewRequest}
-        className="w-full min-h-[44px] rounded-xl border border-[#E5E7EB] bg-white hover:bg-neutral-50 px-4 text-sm font-medium text-[#4B5563] hover:text-[#111827] transition-colors duration-150"
+        className="w-full min-h-[46px] rounded-xl border border-border-subtle bg-surface-card hover:bg-surface-muted px-4 font-label text-label-md text-text-secondary hover:text-text-primary transition-colors duration-state-change"
       >
         Start New Emergency Request
       </button>

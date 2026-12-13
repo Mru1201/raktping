@@ -9,12 +9,12 @@
 
   html,
   body {
-    @apply min-h-screen bg-[#ECEBE6] font-sans text-[#111827] antialiased selection:bg-[#DC2626] selection:text-white;
-    caret-color: #dc2626;
+    @apply min-h-screen bg-[#E6ECF3] font-body text-[#0F172A] antialiased selection:bg-[#E11D48] selection:text-white;
+    caret-color: #e11d48;
   }
 
   #root {
-    @apply min-h-screen bg-[#ECEBE6] text-[#111827];
+    @apply min-h-screen bg-[#E6ECF3] text-[#0F172A];
   }
 
   button,
@@ -22,11 +22,79 @@
   input,
   select,
   textarea {
-    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F7F6F2];
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F4F7FA];
   }
+}
+
+@keyframes breezeAudioBar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes breezePulseRingOuter {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  70% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+@keyframes breezePulseRingInner {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.1);
+    opacity: 0.15;
+  }
+  100% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+}
+
+.breeze-bar-1 {
+  animation: breezeAudioBar 0.8s ease-in-out infinite 0ms;
+  transform-origin: bottom;
+}
+
+.breeze-bar-2 {
+  animation: breezeAudioBar 0.8s ease-in-out infinite 160ms;
+  transform-origin: bottom;
+}
+
+.breeze-bar-3 {
+  animation: breezeAudioBar 0.8s ease-in-out infinite 320ms;
+  transform-origin: bottom;
+}
+
+.breeze-bar-4 {
+  animation: breezeAudioBar 0.8s ease-in-out infinite 480ms;
+  transform-origin: bottom;
+}
+
+.breeze-ring-outer {
+  animation: breezePulseRingOuter 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.breeze-ring-inner {
+  animation: breezePulseRingInner 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #d1d5db #f7f6f2;
+  scrollbar-color: #cbd5e1 #f4f7fa;
 }

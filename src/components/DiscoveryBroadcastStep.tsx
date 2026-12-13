@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Code2,
   Phone,
+  PhoneCall,
   ShieldCheck,
 } from 'lucide-react';
 import type { DiscoveryStreamEvent } from '../adapters/DiscoveryAdapter';
@@ -25,53 +26,71 @@ interface DiscoveryBroadcastStepProps {
   rawStreamEvents: readonly DiscoveryStreamEvent[];
   streamWindowClosed: boolean;
   broadcastRemainingSec: number;
+  broadcastElapsedSec: number;
   broadcastTimedOut: boolean;
+  hasLiveRelay: boolean;
   onConfirmBankManually: (bankId: string) => void;
   onLockSoftHold: (bank: DiscoveredBankResult) => void;
+}
+
+type BankStatusFilter = 'all' | 'confirmed' | 'calling';
+
+function formatMmSs(totalSeconds: number): string {
+  const clamped = Math.max(0, totalSeconds);
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function formatSyncLabel(syncFreshness: 'LIVE_SYNC' | 'DAILY_SYNC', minutes: number): string {
   const prefix = syncFreshness === 'LIVE_SYNC' ? 'Live' : 'Daily';
   if (minutes < 60) {
-    return `${prefix} ${minutes}m ago`;
+    return `${prefix} ${minutes}m`;
   }
   const hours = Math.round((minutes / 60) * 10) / 10;
-  return `${prefix} ${hours}h ago`;
+  return `${prefix} ${hours}h`;
 }
 
-function shortComponentName(code: ParsedVoiceRequest['componentCode']): string {
-  if (code === '14') return 'SDP';
-  if (code === '23') return 'RDP';
-  return COMPONENT_LABELS[code];
+function estimateTravelMinutes(distanceKm: number): number {
+  return Math.max(4, Math.round(distanceKm * 3.6));
 }
 
-function statusPillMeta(status: BroadcastStatus): { label: string; className: string } {
+function statusPillMeta(status: BroadcastStatus): {
+  label: string;
+  className: string;
+  dotClass: string | null;
+} {
   switch (status) {
     case 'CONFIRMED':
       return {
-        label: 'Confirmed',
-        className: 'bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0]',
+        label: 'CONFIRMED',
+        className: 'bg-verified-surface text-on-verified-surface border border-verified-border',
+        dotClass: 'bg-verified',
       };
     case 'RINGING_COUNTER':
-      return {
-        label: 'Ringing',
-        className: 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]',
-      };
     case 'PINGING':
+      return {
+        label: 'CALLING...',
+        className: 'bg-calling-surface text-on-calling-surface border border-calling-border',
+        dotClass: 'bg-calling animate-pulse',
+      };
     case 'QUEUED':
       return {
-        label: 'Pinging',
-        className: 'bg-[#F7F6F2] text-[#4B5563] border border-[#E5E7EB]',
+        label: 'QUEUED',
+        className: 'bg-surface-muted text-on-surface-muted border border-border-subtle',
+        dotClass: null,
       };
     case 'OUT_OF_STOCK':
       return {
-        label: 'Out of Stock',
-        className: 'bg-[#F3F4F6] text-[#6B7280] border border-[#E5E7EB]',
+        label: 'OUT OF STOCK',
+        className: 'bg-surface-muted text-text-muted border border-border-subtle',
+        dotClass: null,
       };
     case 'NO_ANSWER':
       return {
-        label: 'No Answer',
-        className: 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]',
+        label: 'NO ANSWER',
+        className: 'bg-calling-surface text-on-calling-surface border border-calling-border',
+        dotClass: null,
       };
   }
 }
@@ -83,10 +102,13 @@ export function DiscoveryBroadcastStep({
   rawStreamEvents,
   streamWindowClosed,
   broadcastRemainingSec,
+  broadcastElapsedSec,
   broadcastTimedOut,
+  hasLiveRelay,
   onConfirmBankManually,
   onLockSoftHold,
 }: DiscoveryBroadcastStepProps) {
+  const [statusFilter, setStatusFilter] = useState<BankStatusFilter>('all');
   const [showCompatFallbacks, setShowCompatFallbacks] = useState(true);
   const [showCompatDrawer, setShowCompatDrawer] = useState(false);
   const [showProtocolInspector, setShowProtocolInspector] = useState(false);
@@ -107,7 +129,7 @@ export function DiscoveryBroadcastStep({
 
   const effectiveShowFallbacks = showCompatFallbacks || exactAvailableUnits === 0;
 
-  const visibleBanks = useMemo(
+  const baseBanks = useMemo(
     () =>
       effectiveShowFallbacks
         ? sortedBanks
@@ -115,9 +137,46 @@ export function DiscoveryBroadcastStep({
     [effectiveShowFallbacks, sortedBanks],
   );
 
-  const primaryConfirmedBankId = useMemo(
-    () => visibleBanks.find((b) => b.broadcastStatus === 'CONFIRMED')?.bankId ?? null,
-    [visibleBanks],
+  const confirmedCount = useMemo(
+    () => baseBanks.filter((b) => b.broadcastStatus === 'CONFIRMED').length,
+    [baseBanks],
+  );
+
+  const callingCount = useMemo(
+    () =>
+      baseBanks.filter(
+        (b) =>
+          b.broadcastStatus === 'RINGING_COUNTER' ||
+          b.broadcastStatus === 'PINGING',
+      ).length,
+    [baseBanks],
+  );
+
+  const visibleBanks = useMemo(() => {
+    if (statusFilter === 'confirmed') {
+      return baseBanks.filter((b) => b.broadcastStatus === 'CONFIRMED');
+    }
+    if (statusFilter === 'calling') {
+      return baseBanks.filter(
+        (b) =>
+          b.broadcastStatus === 'RINGING_COUNTER' ||
+          b.broadcastStatus === 'PINGING',
+      );
+    }
+    return baseBanks;
+  }, [baseBanks, statusFilter]);
+
+  const activeCallBank = useMemo(
+    () =>
+      sortedBanks.find(
+        (b) =>
+          b.broadcastStatus === 'RINGING_COUNTER' ||
+          b.broadcastStatus === 'PINGING',
+      ) ??
+      sortedBanks.find((b) => b.broadcastStatus === 'CONFIRMED') ??
+      sortedBanks[0] ??
+      null,
+    [sortedBanks],
   );
 
   const targetGroupCode = parsed.bloodGroupCode ?? '-1';
@@ -127,46 +186,102 @@ export function DiscoveryBroadcastStep({
   };
 
   return (
-    <div className="flex-1 px-4 py-4 space-y-3.5">
-      {/* Crisp Sticky Status Strip */}
+    <div className="flex-1 px-4 py-4 flex flex-col gap-3.5">
+      {/* Prominent Warm Amber Live Call Banner */}
       <section
-        aria-label="Active discovery and broadcast telemetry"
-        className="sticky top-[80px] z-10 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 shadow-[0_1px_3px_rgba(17,24,39,0.05)] flex items-center justify-between gap-3"
+        aria-label="Live automated counter call"
+        className="rounded-2xl bg-calling-surface border border-calling-border p-4 shadow-breeze-card flex flex-col gap-2"
       >
-        <div className="min-w-0 space-y-0.5">
-          <p className="text-sm font-semibold text-[#111827] truncate">
-            {parsed.units}u {BLOOD_GROUP_LABELS[targetGroupCode]} ·{' '}
-            {shortComponentName(parsed.componentCode)}
-          </p>
-          <p className="text-xs text-[#4B5563] tabular-nums truncate">
-            {streamWindowClosed
-              ? `Window Complete · ${rawStreamEvents.length} of 8`
-              : `Streaming /on_search · ${rawStreamEvents.length} of 8`}
-          </p>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-on-primary">
+              <PhoneCall className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <p className="font-title text-title-md text-on-calling-surface leading-snug">
+              {hasLiveRelay ? 'Bolna AI Calling Counter' : 'Bolna AI Calling Counter (Sim)'} ·{' '}
+              {activeCallBank ? activeCallBank.bankName : 'Scanning Bengaluru HFR'} ·{' '}
+              <span className="font-mono text-mono-md tabular-nums">
+                {formatMmSs(broadcastElapsedSec)}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex items-end gap-1 h-5 shrink-0" aria-hidden="true">
+            <span className="breeze-bar-1 w-1 h-4 rounded-full bg-primary" />
+            <span className="breeze-bar-2 w-1 h-4 rounded-full bg-calling" />
+            <span className="breeze-bar-3 w-1 h-4 rounded-full bg-primary" />
+            <span className="breeze-bar-4 w-1 h-4 rounded-full bg-calling" />
+          </div>
         </div>
 
-        <div className="shrink-0 text-right tabular-nums">
-          <span className="inline-flex items-center rounded-lg border border-[#E5E7EB] bg-[#F7F6F2] px-2.5 py-1 text-xs font-mono font-semibold text-[#111827]">
-            {broadcastTimedOut ? '60s Ended' : `${broadcastRemainingSec}s Broadcast`}
+        <div className="flex items-center justify-between gap-2 text-xs text-on-calling-surface">
+          <span>
+            {parsed.units}u {BLOOD_GROUP_LABELS[targetGroupCode]} ·{' '}
+            {COMPONENT_LABELS[parsed.componentCode]} — locking 20-min hold
+          </span>
+          <span className="font-mono font-bold tabular-nums shrink-0">
+            {broadcastTimedOut ? '60s done' : `${broadcastRemainingSec}s left`}
           </span>
         </div>
       </section>
 
-      {/* Utility Row: Compatibility Guide & UHI v1 JSON */}
+      {/* Filter Pill Tabs */}
+      <nav aria-label="Filter blood banks by status" className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'all'}
+          onClick={() => setStatusFilter('all')}
+          className={`inline-flex items-center px-3 py-1.5 rounded-full font-label text-label-md tabular-nums transition-colors duration-state-change ${
+            statusFilter === 'all'
+              ? 'bg-dark-action text-on-dark-action'
+              : 'bg-surface-card text-text-secondary border border-border-subtle hover:bg-surface-muted'
+          }`}
+        >
+          All Banks ({baseBanks.length})
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'confirmed'}
+          onClick={() => setStatusFilter('confirmed')}
+          className={`inline-flex items-center px-3 py-1.5 rounded-full font-label text-label-md tabular-nums transition-colors duration-state-change ${
+            statusFilter === 'confirmed'
+              ? 'bg-dark-action text-on-dark-action'
+              : 'bg-surface-card text-text-secondary border border-border-subtle hover:bg-surface-muted'
+          }`}
+        >
+          Confirmed ({confirmedCount})
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={statusFilter === 'calling'}
+          onClick={() => setStatusFilter('calling')}
+          className={`inline-flex items-center px-3 py-1.5 rounded-full font-label text-label-md tabular-nums transition-colors duration-state-change ${
+            statusFilter === 'calling'
+              ? 'bg-dark-action text-on-dark-action'
+              : 'bg-surface-card text-text-secondary border border-border-subtle hover:bg-surface-muted'
+          }`}
+        >
+          Calling ({callingCount})
+        </button>
+      </nav>
+
+      {/* Protocol & Compatibility Drawers */}
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={() => setShowCompatDrawer((prev) => !prev)}
-          className="min-h-[40px] inline-flex items-center justify-between gap-1.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-neutral-50 px-3 text-xs font-semibold text-[#111827] transition-colors duration-150"
+          className="min-h-[40px] inline-flex items-center justify-between gap-1.5 rounded-xl border border-border-subtle bg-surface-card hover:bg-surface-muted px-3 font-label text-label-md text-text-primary shadow-breeze-card transition-colors duration-state-change"
         >
           <span className="inline-flex items-center gap-1.5 truncate">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#047857] shrink-0" aria-hidden="true" />
+            <ShieldCheck className="h-3.5 w-3.5 text-verified shrink-0" aria-hidden="true" />
             <span className="truncate">Compatibility Guide</span>
           </span>
           {showCompatDrawer ? (
-            <ChevronUp className="h-3.5 w-3.5 text-[#6B7280] shrink-0" aria-hidden="true" />
+            <ChevronUp className="h-3.5 w-3.5 text-text-muted shrink-0" aria-hidden="true" />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5 text-[#6B7280] shrink-0" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5 text-text-muted shrink-0" aria-hidden="true" />
           )}
         </button>
 
@@ -174,16 +289,16 @@ export function DiscoveryBroadcastStep({
           type="button"
           data-testid="toggle-uhi-inspector-btn"
           onClick={() => setShowProtocolInspector((prev) => !prev)}
-          className="min-h-[40px] inline-flex items-center justify-between gap-1.5 rounded-xl border border-[#E5E7EB] bg-white hover:bg-neutral-50 px-3 text-xs font-semibold text-[#111827] transition-colors duration-150"
+          className="min-h-[40px] inline-flex items-center justify-between gap-1.5 rounded-xl border border-border-subtle bg-surface-card hover:bg-surface-muted px-3 font-label text-label-md text-text-primary shadow-breeze-card transition-colors duration-state-change"
         >
           <span className="inline-flex items-center gap-1.5 truncate">
-            <Code2 className="h-3.5 w-3.5 text-[#4B5563] shrink-0" aria-hidden="true" />
+            <Code2 className="h-3.5 w-3.5 text-text-secondary shrink-0" aria-hidden="true" />
             <span className="truncate">UHI v1 JSON ({rawStreamEvents.length})</span>
           </span>
           {showProtocolInspector ? (
-            <ChevronUp className="h-3.5 w-3.5 text-[#6B7280] shrink-0" aria-hidden="true" />
+            <ChevronUp className="h-3.5 w-3.5 text-text-muted shrink-0" aria-hidden="true" />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5 text-[#6B7280] shrink-0" aria-hidden="true" />
+            <ChevronDown className="h-3.5 w-3.5 text-text-muted shrink-0" aria-hidden="true" />
           )}
         </button>
       </div>
@@ -197,33 +312,33 @@ export function DiscoveryBroadcastStep({
       {showProtocolInspector && (
         <section
           aria-label="ABDM UHI v1 Protocol JSON Inspector"
-          className="rounded-2xl border border-[#E5E7EB] bg-white divide-y divide-[#E5E7EB] shadow-[0_1px_3px_rgba(17,24,39,0.04)]"
+          className="rounded-2xl border border-border-subtle bg-surface-card divide-y divide-border-subtle shadow-breeze-card"
         >
           <div className="p-3 space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#111827]">POST /search Payload</span>
-              <span className="font-mono text-[11px] text-[#4B5563]">
+              <span className="font-semibold text-text-primary">POST /search Payload</span>
+              <span className="font-mono text-[11px] text-text-secondary">
                 {searchRequest.context.domain} · v{searchRequest.context.core_version}
               </span>
             </div>
-            <pre className="max-h-40 overflow-auto rounded-xl bg-[#F7F6F2] border border-[#E5E7EB] p-2.5 text-[11px] font-mono text-[#111827]">
+            <pre className="max-h-40 overflow-auto rounded-xl bg-surface border border-border-subtle p-2.5 text-[11px] font-mono text-text-primary">
               {JSON.stringify(searchRequest, null, 2)}
             </pre>
           </div>
 
           <div className="p-3 space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[#111827]">
+              <span className="font-semibold text-text-primary">
                 Async /on_search Callbacks ({rawStreamEvents.length})
               </span>
-              <span className="font-mono text-[11px] text-[#047857]">BloodStock</span>
+              <span className="font-mono text-[11px] text-verified-text">BloodStock</span>
             </div>
             {rawStreamEvents.length === 0 ? (
-              <p className="text-xs text-[#6B7280]">
+              <p className="text-xs text-text-muted">
                 Awaiting first HSPA /on_search callback...
               </p>
             ) : (
-              <pre className="max-h-48 overflow-auto rounded-xl bg-[#F7F6F2] border border-[#E5E7EB] p-2.5 text-[11px] font-mono text-[#111827]">
+              <pre className="max-h-48 overflow-auto rounded-xl bg-surface border border-border-subtle p-2.5 text-[11px] font-mono text-text-primary">
                 {JSON.stringify(
                   rawStreamEvents.map((ev) => ({
                     elapsedMs: ev.elapsedMs,
@@ -239,174 +354,177 @@ export function DiscoveryBroadcastStep({
       )}
 
       <div className="flex items-center justify-between gap-2 px-0.5">
-        <label className="inline-flex items-center gap-2 text-xs font-medium text-[#4B5563] cursor-pointer">
+        <label className="inline-flex items-center gap-2 text-xs font-medium text-text-secondary cursor-pointer">
           <input
             type="checkbox"
             checked={effectiveShowFallbacks}
             disabled={exactAvailableUnits === 0}
             onChange={(e) => setShowCompatFallbacks(e.target.checked)}
-            className="h-4 w-4 rounded border-[#D1D5DB] text-[#DC2626]"
+            className="h-4 w-4 rounded border-border-subtle text-primary"
           />
           <span>
             Compatible fallbacks
             {exactAvailableUnits === 0 ? ' (Auto-enabled)' : ''}
           </span>
         </label>
-        <span className="text-xs text-[#6B7280] tabular-nums">
-          {visibleBanks.length} {visibleBanks.length === 1 ? 'bank' : 'banks'}
+        <span className="text-xs text-text-muted tabular-nums">
+          {streamWindowClosed
+            ? `Window Complete · ${rawStreamEvents.length}/8`
+            : `Streaming /on_search · ${rawStreamEvents.length}/8`}
         </span>
       </div>
 
+      {/* Ranked Bengaluru Blood Bank Cards */}
       {visibleBanks.length === 0 ? (
         <div aria-busy={!streamWindowClosed} className="space-y-3">
-          {!streamWindowClosed ? (
+          {!streamWindowClosed && baseBanks.length === 0 ? (
             <>
               {[1, 2].map((skeleton) => (
                 <div
                   key={skeleton}
-                  className="rounded-2xl border border-[#E5E7EB] bg-white p-4 space-y-2.5 animate-pulse"
+                  className="rounded-2xl border border-border-subtle bg-surface-card p-4 space-y-2.5 animate-pulse shadow-breeze-card"
                 >
-                  <div className="h-4 w-2/3 rounded bg-[#E5E7EB]" />
-                  <div className="h-3 w-1/2 rounded bg-[#F3F4F6]" />
-                  <div className="h-9 w-full rounded-xl bg-[#F3F4F6]" />
+                  <div className="h-4 w-2/3 rounded bg-surface-muted" />
+                  <div className="h-3 w-1/2 rounded bg-surface-muted" />
+                  <div className="h-9 w-full rounded-xl bg-surface-muted" />
                 </div>
               ))}
-              <p className="text-center text-xs text-[#6B7280]">
+              <p className="text-center text-xs text-text-muted">
                 Receiving progressive ABDM UHI /on_search callbacks...
               </p>
             </>
           ) : (
-            <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 text-center space-y-1.5">
-              <p className="text-sm font-semibold text-[#111827]">
-                No matching stock within current radius
+            <div className="rounded-2xl border border-border-subtle bg-surface-card p-5 text-center space-y-1.5 shadow-breeze-card">
+              <p className="font-title text-title-md text-text-primary">
+                {baseBanks.length === 0
+                  ? 'No matching stock within current radius'
+                  : 'No blood banks match the selected filter'}
               </p>
-              <p className="text-xs text-[#6B7280]">
-                Reset and widen to 25 km GPS or District 572 fallback.
+              <p className="font-body text-body-sm text-text-muted">
+                {baseBanks.length === 0
+                  ? 'Reset and widen to 25 km GPS or District 572 fallback.'
+                  : 'Switch filter tabs above to view other centres.'}
               </p>
             </div>
           )}
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="flex flex-col gap-3">
           {visibleBanks.map((item) => {
             const statusMeta = statusPillMeta(item.broadcastStatus);
             const isAvailable = item.availability === 'Available' && item.indicativeUnits > 0;
             const isExpanded = Boolean(expandedDetailsIds[item.bankId]);
-            const isPrimaryHoldCta = item.bankId === primaryConfirmedBankId;
-
-            const cautionLabel =
-              item.expiringWithin48hUnits > 0
-                ? 'Expiring <48h · Priority'
-                : item.compatibilityTier !== 'EXACT'
-                  ? `${BLOOD_GROUP_LABELS[item.matchedBloodGroupCode]} Compatible`
-                  : item.bank.sync_freshness === 'DAILY_SYNC'
-                    ? 'Daily sync · Call to verify'
-                    : null;
+            const isConfirmed = item.broadcastStatus === 'CONFIRMED';
 
             return (
               <article
                 key={item.bankId}
                 data-testid={`bank-card-${item.bankId}`}
-                className={`rounded-2xl border bg-white p-3.5 space-y-2.5 shadow-[0_1px_3px_rgba(17,24,39,0.04)] transition-colors duration-150 ${
-                  item.broadcastStatus === 'CONFIRMED'
-                    ? 'border-[#A7F3D0]'
-                    : 'border-[#E5E7EB]'
+                className={`bg-surface-card rounded-2xl p-4 flex flex-col gap-3 shadow-breeze-card transition-colors duration-state-change ${
+                  isConfirmed
+                    ? 'border-2 border-verified'
+                    : 'border border-border-subtle'
                 }`}
               >
-                {/* Row 1: Bank Name + Distance + Status Pill */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="text-[15px] font-semibold text-[#111827] leading-snug">
+                <header className="flex items-start justify-between gap-2">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <h2 className="font-title text-title-md text-text-primary leading-snug">
                       {item.bankName}
                     </h2>
+                    <p className="font-body text-body-sm text-text-secondary tabular-nums">
+                      {item.distanceKm !== null
+                        ? `${item.distanceKm.toFixed(1)} km · ${estimateTravelMinutes(
+                            item.distanceKm,
+                          )} mins`
+                        : item.bank.area}{' '}
+                      ·{' '}
+                      {isAvailable
+                        ? `${item.indicativeUnits}u ${
+                            BLOOD_GROUP_LABELS[item.matchedBloodGroupCode]
+                          }`
+                        : '0u indicative'}
+                    </p>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                    {item.distanceKm !== null && (
-                      <span className="text-xs font-mono font-medium text-[#4B5563]">
-                        {item.distanceKm.toFixed(1)} km
-                      </span>
+                  <span
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full shrink-0 font-label text-label-sm ${statusMeta.className}`}
+                  >
+                    {statusMeta.dotClass && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
+                        aria-hidden="true"
+                      />
                     )}
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusMeta.className}`}
-                    >
-                      {statusMeta.label}
-                    </span>
-                  </div>
-                </div>
+                    <span>{statusMeta.label}</span>
+                  </span>
+                </header>
 
-                {/* Row 2: Single Clean Metadata Line + Optional Amber Caution */}
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className="text-xs text-[#4B5563] font-mono tabular-nums">
-                    {item.bank.accreditation} · {item.bank.testing_tier} ·{' '}
-                    {formatSyncLabel(item.bank.sync_freshness, item.bank.last_synced_minutes_ago)} ·
-                    ₹{item.indicativeFeeInr.toLocaleString('en-IN')}
-                  </p>
+                {/* Metadata Badges */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-muted text-text-secondary border border-border-subtle font-label text-label-sm">
+                    {item.bank.accreditation}
+                  </span>
 
-                  {cautionLabel && (
-                    <span className="inline-flex items-center rounded-md bg-[#FFFBEB] border border-[#FDE68A] px-2 py-0.5 text-[11px] font-medium text-[#B45309]">
-                      {cautionLabel}
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-muted text-text-secondary border border-border-subtle font-label text-label-sm">
+                    {item.bank.testing_tier} Tested
+                  </span>
+
+                  {item.expiringWithin48hUnits > 0 && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-urgent-tint text-on-urgent-tint border border-urgent-border font-label text-label-sm">
+                      &lt;48h Platelet
                     </span>
                   )}
-                </div>
 
-                {/* Row 3: Indicative Stock + Free Issue */}
-                <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                  <span
-                    className={`font-medium ${
-                      isAvailable ? 'text-[#111827]' : 'text-[#6B7280]'
-                    }`}
-                  >
-                    {isAvailable
-                      ? `${item.indicativeUnits} ${
-                          item.indicativeUnits === 1 ? 'unit' : 'units'
-                        } indicative (${BLOOD_GROUP_LABELS[item.matchedBloodGroupCode]})`
-                      : '0 units indicative'}
+                  {item.bank.is_24x7 && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-muted text-text-secondary border border-border-subtle font-label text-label-sm">
+                      24x7
+                    </span>
+                  )}
+
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-muted text-text-secondary border border-border-subtle font-mono text-[11px] font-semibold tabular-nums">
+                    ₹{item.indicativeFeeInr.toLocaleString('en-IN')}
                   </span>
 
                   {item.bank.free_issue_eligible && (
-                    <span className="font-medium text-[#047857]">
-                      Free issue eligible
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-verified-surface text-on-verified-surface border border-verified-border font-label text-label-sm">
+                      Free-Issue Eligible
                     </span>
                   )}
                 </div>
 
-                {/* Row 4: Action Hierarchy */}
-                {item.broadcastStatus === 'CONFIRMED' ? (
-                  <div className="pt-1 flex items-center gap-2">
+                {/* Action Row */}
+                {isConfirmed ? (
+                  <div className="flex items-center gap-2 pt-0.5">
                     <button
                       type="button"
                       data-testid={`lock-hold-btn-${item.bankId}`}
                       onClick={() => onLockSoftHold(item)}
-                      className={`flex-1 min-h-[44px] inline-flex items-center justify-center rounded-xl px-3.5 text-sm font-semibold transition-colors duration-150 ${
-                        isPrimaryHoldCta
-                          ? 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
-                          : 'border border-[#DC2626] bg-white hover:bg-[#FEF2F2] text-[#DC2626]'
-                      }`}
+                      className="flex-1 min-h-[46px] inline-flex items-center justify-center rounded-xl bg-primary hover:bg-primary-hover px-4 font-label text-label-lg text-on-primary transition-colors duration-state-change active:scale-[0.99]"
                     >
                       Lock 20-Min Hold
                     </button>
                     <a
                       href={`tel:${item.bank.phone}`}
-                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#111827] bg-white hover:bg-neutral-100 px-3.5 text-xs font-semibold text-[#111827] transition-colors duration-150"
+                      className="min-h-[46px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-dark-action hover:opacity-90 px-4 font-label text-label-md text-on-dark-action transition-opacity duration-state-change"
                     >
                       <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Call</span>
                     </a>
                   </div>
                 ) : (
-                  <div className="pt-1 flex items-center gap-2">
+                  <div className="flex items-center gap-2 pt-0.5">
                     <a
                       href={`tel:${item.bank.phone}`}
-                      className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#111827] bg-white hover:bg-neutral-100 px-3 text-xs font-semibold text-[#111827] transition-colors duration-150"
+                      className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-border-subtle bg-surface-card hover:bg-surface-muted px-3 font-label text-label-md text-text-primary transition-colors duration-state-change"
                     >
                       <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Call to Confirm</span>
+                      <span>Call Counter</span>
                     </a>
                     <button
                       type="button"
                       onClick={() => toggleDetails(item.bankId)}
-                      className="min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-[#E5E7EB] bg-[#F7F6F2] hover:bg-neutral-200/70 px-3 text-xs font-medium text-[#4B5563] transition-colors duration-150"
+                      className="min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-border-subtle bg-surface hover:bg-surface-muted px-3 font-label text-label-md text-text-secondary transition-colors duration-state-change"
                     >
                       <span>Details</span>
                       {isExpanded ? (
@@ -419,12 +537,14 @@ export function DiscoveryBroadcastStep({
                 )}
 
                 {isExpanded && (
-                  <div className="pt-2.5 border-t border-[#E5E7EB] space-y-2 text-xs text-[#4B5563]">
+                  <div className="pt-2.5 border-t border-border-subtle space-y-2 text-xs text-text-secondary">
                     <p>{item.bank.address}</p>
-                    <p className="font-mono text-[11px] text-[#6B7280] tabular-nums">
-                      HFR ID: {item.hfrId} · {item.bank.phone}
+                    <p className="font-mono text-[11px] text-text-muted tabular-nums">
+                      HFR ID: {item.hfrId} ·{' '}
+                      {formatSyncLabel(item.bank.sync_freshness, item.bank.last_synced_minutes_ago)}{' '}
+                      · {item.bank.phone}
                     </p>
-                    <p className="text-[11px] text-[#6B7280]">{item.bank.fee_policy.policy_note}</p>
+                    <p className="text-[11px] text-text-muted">{item.bank.fee_policy.policy_note}</p>
 
                     {(item.broadcastStatus === 'NO_ANSWER' ||
                       item.broadcastStatus === 'RINGING_COUNTER') &&
@@ -432,7 +552,7 @@ export function DiscoveryBroadcastStep({
                         <button
                           type="button"
                           onClick={() => onConfirmBankManually(item.bankId)}
-                          className="w-full min-h-[38px] rounded-lg border border-[#E5E7EB] bg-[#F7F6F2] hover:bg-neutral-200/70 px-3 text-xs font-semibold text-[#111827] transition-colors duration-150"
+                          className="w-full min-h-[38px] rounded-xl border border-border-subtle bg-surface hover:bg-surface-muted px-3 font-label text-label-md text-text-primary transition-colors duration-state-change"
                         >
                           Confirmed on Phone? Unlock Hold
                         </button>
