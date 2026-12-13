@@ -15,6 +15,7 @@ import { PickupPassQr } from './PickupPassQr';
 
 interface PickupTokenStepProps {
   token: SoftHoldToken;
+  isLiveBolnaHold?: boolean;
   onStartNewRequest: () => void;
 }
 
@@ -25,7 +26,11 @@ function formatMmSs(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-export function PickupTokenStep({ token, onStartNewRequest }: PickupTokenStepProps) {
+export function PickupTokenStep({
+  token,
+  isLiveBolnaHold = false,
+  onStartNewRequest,
+}: PickupTokenStepProps) {
   const [remainingSec, setRemainingSec] = useState<number>(() => {
     const diffMs = Date.parse(token.expiresAtIso) - Date.now();
     return Math.max(0, Math.round(diffMs / 1000));
@@ -213,8 +218,9 @@ export function PickupTokenStep({ token, onStartNewRequest }: PickupTokenStepPro
       </article>
 
       <p className="text-center text-[11px] text-text-muted leading-relaxed px-2">
-        Simulated Round 2 soft hold ({token.bankAddress} · {token.bankPhone}) — live deployment
-        connects to ABDM UHI e-RaktKosh HSPA.
+        {isLiveBolnaHold
+          ? `Voice-verified 20-minute counter hold via Bolna AI (${token.bankAddress} · ${token.bankPhone}).`
+          : `Simulated Round 2 soft hold (${token.bankAddress} · ${token.bankPhone}) — live deployment connects to ABDM UHI e-RaktKosh HSPA.`}
       </p>
 
       <button

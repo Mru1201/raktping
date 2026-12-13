@@ -12,20 +12,34 @@ import { VoiceCaptureStep } from './components/VoiceCaptureStep';
 import {
   BENGALURU_BLOOD_BANKS,
   BENGALURU_DEFAULT_CENTER,
+  getIndicativeFeeInr,
 } from './data/bengaluruBloodBanks';
 import {
+  computePriorityScore,
   createSoftHoldToken,
   startBroadcastSession,
 } from './engine/broadcastEngine';
+import { getCompatibleBloodGroups } from './engine/compatibility';
 import { buildUHISearchRequest, parseVoiceRequest } from './engine/parser';
 import { useVoiceDispatch } from './hooks/useVoiceDispatch';
-import type {
-  BroadcastStatus,
-  DiscoveredBankResult,
-  ParsedVoiceRequest,
-  SoftHoldToken,
-  UHISearchLocation,
-  UHISearchRequest,
+import {
+  fetchLiveConfig,
+  pollBolnaCallStatus,
+  triggerBolnaCounterCall,
+  type LiveConfig,
+} from './services/liveRelay';
+import {
+  BLOOD_GROUP_LABELS,
+  COMPONENT_LABELS,
+  normalizeAvailability,
+  type BengaluruBloodBankFixture,
+  type BengaluruBloodBankStockEntry,
+  type BroadcastStatus,
+  type DiscoveredBankResult,
+  type ParsedVoiceRequest,
+  type SoftHoldToken,
+  type UHISearchLocation,
+  type UHISearchRequest,
 } from './types/uhi';
 
 type FlowPhase = 'CAPTURE' | 'VERIFY' | 'DISCOVERY_BROADCAST' | 'PICKUP_TOKEN';
@@ -34,11 +48,60 @@ const BANK_BEHAVIOR_MAP = Object.fromEntries(
   BENGALURU_BLOOD_BANKS.map((b) => [b.id, b.simulated_response_behavior]),
 );
 
-const HAS_LIVE_RELAY = Boolean(import.meta.env.VITE_RELAY_URL?.trim());
+function selectTopRankedBankForCall(parsed: ParsedVoiceRequest): {
+  fixture: BengaluruBloodBankFixture;
+  matchedEntry: BengaluruBloodBankStockEntry;
+} {
+  const recipientGroup = parsed.bloodGroupCode ?? '-1';
+  const compatMatches = getCompatibleBloodGroups(recipientGroup, parsed.componentCode);
+
+  let bestScore = -1;
+  let bestFixture = BENGALURU_BLOOD_BANKS[0];
+  let bestEntry: BengaluruBloodBankStockEntry = bestFixture.stock[0];
+
+  for (const bank of BENGALURU_BLOOD_BANKS) {
+    for (const compat of compatMatches) {
+      const entry = bank.stock.find(
+        (s) =>
+          s.bloodGroupCode === compat.bloodGroupCode &&
+          s.componentCode === parsed.componentCode &&
+          normalizeAvailability(s.rawAvailability) === 'Available' &&
+          s.count > 0,
+      );
+      if (!entry) continue;
+
+      const score = computePriorityScore({
+        compatibilityTier: compat.tier,
+        componentCode: parsed.componentCode,
+        indicativeUnits: entry.count,
+        requestedUnits: parsed.units,
+        availability: 'Available',
+        expiringWithin48hUnits: entry.expiringWithin48hUnits ?? 0,
+        syncFreshness: bank.sync_freshness,
+        testingTier: bank.testing_tier,
+        distanceKm: null,
+      });
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestFixture = bank;
+        bestEntry = entry;
+      }
+      break;
+    }
+  }
+
+  return { fixture: bestFixture, matchedEntry: bestEntry };
+}
 
 export function App() {
   const adapter = useMemo(() => new MockUHIAdapter(), []);
   const voice = useVoiceDispatch();
+
+  const [liveConfig, setLiveConfig] = useState<LiveConfig>({
+    bolna_live: false,
+    sarvam_stt: false,
+  });
 
   const [phase, setPhase] = useState<FlowPhase>('CAPTURE');
   const [searchLocation, setSearchLocation] = useState<UHISearchLocation>({
@@ -58,6 +121,11 @@ export function App() {
   const [broadcastTimedOut, setBroadcastTimedOut] = useState(false);
   const [softHoldToken, setSoftHoldToken] = useState<SoftHoldToken | null>(null);
 
+  const [liveBolnaStatus, setLiveBolnaStatus] = useState<string>('IDLE');
+  const [liveBolnaBankName, setLiveBolnaBankName] = useState<string | null>(null);
+  const [liveBolnaElapsedSec, setLiveBolnaElapsedSec] = useState(0);
+  const [isLiveBolnaHold, setIsLiveBolnaHold] = useState(false);
+
   const streamHandleRef = useRef<DiscoveryStreamHandle | null>(null);
   const masterBroadcastRef = useRef<{ stop: () => void } | null>(null);
   const perBankSessionsRef = useRef<
@@ -65,8 +133,38 @@ export function App() {
   >(new Map());
   const broadcastedBankIdsRef = useRef<Set<string>>(new Set());
   const remainingSecRef = useRef<number>(60);
+  const discoveredBanksRef = useRef<DiscoveredBankResult[]>([]);
+  const bolnaPollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bolnaTimerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  discoveredBanksRef.current = discoveredBanks;
+
+  useEffect(() => {
+    let active = true;
+    void fetchLiveConfig().then((cfg) => {
+      if (active) {
+        setLiveConfig(cfg);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const stopLiveBolnaPolling = useCallback(() => {
+    if (bolnaPollIntervalRef.current !== null) {
+      clearInterval(bolnaPollIntervalRef.current);
+      bolnaPollIntervalRef.current = null;
+    }
+    if (bolnaTimerIntervalRef.current !== null) {
+      clearInterval(bolnaTimerIntervalRef.current);
+      bolnaTimerIntervalRef.current = null;
+    }
+  }, []);
 
   const cleanupActivePipelines = useCallback(() => {
+    stopLiveBolnaPolling();
+
     streamHandleRef.current?.cancel();
     streamHandleRef.current = null;
 
@@ -78,7 +176,7 @@ export function App() {
     }
     perBankSessionsRef.current.clear();
     broadcastedBankIdsRef.current.clear();
-  }, []);
+  }, [stopLiveBolnaPolling]);
 
   useEffect(() => {
     return () => {
@@ -149,6 +247,10 @@ export function App() {
     setStreamWindowClosed(false);
     setBroadcastRemainingSec(60);
     setBroadcastTimedOut(false);
+    setLiveBolnaStatus('IDLE');
+    setLiveBolnaBankName(null);
+    setLiveBolnaElapsedSec(0);
+    setIsLiveBolnaHold(false);
     remainingSecRef.current = 60;
     setPhase('DISCOVERY_BROADCAST');
 
@@ -205,11 +307,134 @@ export function App() {
         setStreamWindowClosed(true);
       },
     });
+
+    // Live Bolna AI outbound counter call + 1200ms polling when configured
+    if (liveConfig.bolna_live) {
+      const requestId = uhiSearch.context.transaction_id;
+      const { fixture: topBank, matchedEntry } = selectTopRankedBankForCall(parsedRequest);
+
+      setLiveBolnaBankName(topBank.name);
+      setLiveBolnaStatus('RINGING');
+      setLiveBolnaElapsedSec(0);
+
+      bolnaTimerIntervalRef.current = setInterval(() => {
+        setLiveBolnaElapsedSec((prev) => prev + 1);
+      }, 1000);
+
+      void triggerBolnaCounterCall({
+        request_id: requestId,
+        bank_id: topBank.id,
+        bank_name: topBank.name,
+        units: parsedRequest.units,
+        blood_group: BLOOD_GROUP_LABELS[parsedRequest.bloodGroupCode],
+        component: COMPONENT_LABELS[parsedRequest.componentCode],
+      }).then((callRes) => {
+        if (!callRes.live) {
+          stopLiveBolnaPolling();
+          setLiveBolnaStatus('IDLE');
+          return;
+        }
+
+        let pollingInFlight = false;
+        bolnaPollIntervalRef.current = setInterval(() => {
+          if (pollingInFlight) return;
+          pollingInFlight = true;
+
+          void pollBolnaCallStatus(requestId)
+            .then((statusRes) => {
+              if (statusRes.status === 'CONFIRMED' && statusRes.token) {
+                cleanupActivePipelines();
+                voice.stopListening();
+
+                const matchedDiscovered =
+                  discoveredBanksRef.current.find(
+                    (b) => b.bankId === (statusRes.bank_id || topBank.id),
+                  ) ?? null;
+
+                const targetFixture =
+                  matchedDiscovered?.bank ??
+                  BENGALURU_BLOOD_BANKS.find((b) => b.id === statusRes.bank_id) ??
+                  topBank;
+
+                const syntheticDiscovered: DiscoveredBankResult = matchedDiscovered ?? {
+                  bankId: targetFixture.id,
+                  hfrId: targetFixture.hfr_id,
+                  bankName: targetFixture.name,
+                  bank: targetFixture,
+                  providerPayload: {
+                    id: targetFixture.hfr_id,
+                    descriptor: { name: targetFixture.name },
+                    locations: [],
+                    categories: [],
+                    fulfillments: [],
+                    items: [],
+                  },
+                  matchedBloodGroupCode: matchedEntry.bloodGroupCode,
+                  matchedComponentCode: parsedRequest.componentCode,
+                  compatibilityTier: 'EXACT',
+                  compatibilityRationale: 'Confirmed on live Bolna counter verification call',
+                  indicativeUnits: Math.max(parsedRequest.units, matchedEntry.count),
+                  rawAvailability: 'Available',
+                  availability: 'Available',
+                  expiringWithin48hUnits: matchedEntry.expiringWithin48hUnits ?? 0,
+                  distanceKm: null,
+                  indicativeFeeInr: getIndicativeFeeInr(
+                    targetFixture,
+                    parsedRequest.componentCode,
+                  ),
+                  priorityScore: 100,
+                  arrivedAtMs: 0,
+                  broadcastStatus: 'CONFIRMED',
+                };
+
+                const unitsToHold = Math.min(
+                  parsedRequest.units,
+                  Math.max(1, syntheticDiscovered.indicativeUnits),
+                );
+                const generatedToken = createSoftHoldToken({
+                  transactionId: requestId,
+                  bank: syntheticDiscovered,
+                  fixture: targetFixture,
+                  unitsHeld: unitsToHold,
+                });
+
+                const liveToken: SoftHoldToken = {
+                  ...generatedToken,
+                  tokenId: statusRes.token,
+                };
+
+                setLiveBolnaStatus('CONFIRMED');
+                setIsLiveBolnaHold(true);
+                setSoftHoldToken(liveToken);
+                setPhase('PICKUP_TOKEN');
+                voice.speak(
+                  `Voice hold confirmed at ${targetFixture.name}. 20-minute pickup token ${liveToken.tokenId} ready.`,
+                  undefined,
+                  'en',
+                );
+              } else if (statusRes.status === 'OUT_OF_STOCK') {
+                stopLiveBolnaPolling();
+                setLiveBolnaStatus('OUT_OF_STOCK');
+                updateBankBroadcastStatus(
+                  statusRes.bank_id || topBank.id,
+                  'OUT_OF_STOCK',
+                  'Counter reported stock unavailable on live Bolna call',
+                );
+              }
+            })
+            .finally(() => {
+              pollingInFlight = false;
+            });
+        }, 1200);
+      });
+    }
   }, [
     adapter,
     cleanupActivePipelines,
+    liveConfig.bolna_live,
     parsedRequest,
     searchLocation,
+    stopLiveBolnaPolling,
     updateBankBroadcastStatus,
     voice,
   ]);
@@ -241,6 +466,7 @@ export function App() {
         unitsHeld: unitsToHold,
       });
 
+      setIsLiveBolnaHold(false);
       setSoftHoldToken(token);
       setPhase('PICKUP_TOKEN');
       voice.speak(
@@ -264,6 +490,10 @@ export function App() {
     setSoftHoldToken(null);
     setStreamWindowClosed(false);
     setBroadcastTimedOut(false);
+    setLiveBolnaStatus('IDLE');
+    setLiveBolnaBankName(null);
+    setLiveBolnaElapsedSec(0);
+    setIsLiveBolnaHold(false);
     setPhase('CAPTURE');
   }, [cleanupActivePipelines, voice]);
 
@@ -274,7 +504,10 @@ export function App() {
     return 3;
   }, [phase]);
 
-  const broadcastElapsedSec = Math.max(0, 60 - broadcastRemainingSec);
+  const broadcastElapsedSec =
+    liveConfig.bolna_live && liveBolnaStatus === 'RINGING'
+      ? liveBolnaElapsedSec
+      : Math.max(0, 60 - broadcastRemainingSec);
 
   return (
     <div className="min-h-screen bg-[#E6ECF3] text-text-primary">
@@ -283,7 +516,8 @@ export function App() {
           currentStep={currentStepNumber}
           ttsEngine={voice.ttsEngine}
           ttsMuted={voice.ttsMuted}
-          hasLiveRelay={HAS_LIVE_RELAY}
+          sarvamLive={liveConfig.sarvam_stt}
+          bolnaLive={liveConfig.bolna_live}
           onToggleMute={voice.toggleTtsMute}
           onReset={handleReset}
         />
@@ -293,7 +527,7 @@ export function App() {
             <VoiceCaptureStep
               sttSupported={voice.sttSupported}
               sttLanguage={voice.sttLanguage}
-              hasLiveRelay={HAS_LIVE_RELAY}
+              sarvamLive={liveConfig.sarvam_stt}
               onChangeSttLanguage={voice.setSttLanguage}
               isListening={voice.isListening}
               micLevel={voice.micLevel}
@@ -336,7 +570,9 @@ export function App() {
               broadcastRemainingSec={broadcastRemainingSec}
               broadcastElapsedSec={broadcastElapsedSec}
               broadcastTimedOut={broadcastTimedOut}
-              hasLiveRelay={HAS_LIVE_RELAY}
+              bolnaLive={liveConfig.bolna_live}
+              liveBolnaBankName={liveBolnaBankName}
+              liveBolnaStatus={liveBolnaStatus}
               onConfirmBankManually={handleConfirmBankManually}
               onLockSoftHold={handleLockSoftHold}
             />
@@ -345,6 +581,7 @@ export function App() {
           {phase === 'PICKUP_TOKEN' && softHoldToken && (
             <PickupTokenStep
               token={softHoldToken}
+              isLiveBolnaHold={isLiveBolnaHold}
               onStartNewRequest={handleReset}
             />
           )}

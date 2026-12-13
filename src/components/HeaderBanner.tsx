@@ -7,7 +7,8 @@ interface HeaderBannerProps {
   currentStep: DispatchStepNumber;
   ttsEngine: TtsEngineKind;
   ttsMuted: boolean;
-  hasLiveRelay: boolean;
+  sarvamLive: boolean;
+  bolnaLive: boolean;
   onToggleMute: () => void;
   onReset: () => void;
 }
@@ -25,7 +26,8 @@ export function HeaderBanner({
   currentStep,
   ttsEngine,
   ttsMuted,
-  hasLiveRelay,
+  sarvamLive,
+  bolnaLive,
   onToggleMute,
   onReset,
 }: HeaderBannerProps) {
@@ -46,18 +48,18 @@ export function HeaderBanner({
                 data-testid="simulated-uhi-badge"
                 role="status"
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border font-label text-[10px] font-semibold whitespace-nowrap ${
-                  hasLiveRelay
+                  sarvamLive
                     ? 'bg-verified-surface text-on-verified-surface border-verified-border'
                     : 'bg-surface-muted text-on-surface-muted border-border-subtle'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    hasLiveRelay ? 'bg-verified' : 'bg-text-muted'
+                    sarvamLive ? 'bg-verified' : 'bg-text-muted'
                   }`}
                   aria-hidden="true"
                 />
-                <span>{hasLiveRelay ? 'Sarvam Saaras v4' : 'Mock UHI'}</span>
+                <span>{sarvamLive ? 'Sarvam Saaras v4' : 'Browser STT'}</span>
               </span>
 
               <span
@@ -161,7 +163,7 @@ export function HeaderBanner({
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-calling-surface text-on-calling-surface border border-calling-border font-label text-[10px] font-semibold whitespace-nowrap"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-calling animate-pulse" aria-hidden="true" />
-                <span>{hasLiveRelay ? 'Bolna AI Live' : 'Sim Broadcast'}</span>
+                <span>{bolnaLive ? 'Bolna AI Live' : 'Sim Broadcast'}</span>
               </span>
 
               <button
@@ -211,7 +213,7 @@ export function HeaderBanner({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-verified-surface text-on-verified-surface border border-verified-border font-label text-[10px] font-semibold whitespace-nowrap"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-verified" aria-hidden="true" />
-                <span>{hasLiveRelay ? 'HOLD VERIFIED' : 'SIMULATED HOLD'}</span>
+                <span>{bolnaLive ? 'HOLD VERIFIED' : 'SIMULATED HOLD'}</span>
               </span>
 
               <button

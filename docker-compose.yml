@@ -3,6 +3,14 @@ services:
     build:
       context: ./tts-service
       dockerfile: Dockerfile
+    env_file:
+      - path: ./.env
+        required: false
+    environment:
+      - BOLNA_API_KEY=${BOLNA_API_KEY:-}
+      - BOLNA_AGENT_ID=${BOLNA_AGENT_ID:-dbe2695e-8ac2-4717-bec0-34b538f48ef3}
+      - DEMO_COUNTER_PHONE=${DEMO_COUNTER_PHONE:-}
+      - SARVAM_API_KEY=${SARVAM_API_KEY:-}
     restart: unless-stopped
 
   raktping:

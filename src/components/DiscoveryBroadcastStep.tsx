@@ -28,7 +28,9 @@ interface DiscoveryBroadcastStepProps {
   broadcastRemainingSec: number;
   broadcastElapsedSec: number;
   broadcastTimedOut: boolean;
-  hasLiveRelay: boolean;
+  bolnaLive: boolean;
+  liveBolnaBankName?: string | null;
+  liveBolnaStatus?: string;
   onConfirmBankManually: (bankId: string) => void;
   onLockSoftHold: (bank: DiscoveredBankResult) => void;
 }
@@ -104,7 +106,9 @@ export function DiscoveryBroadcastStep({
   broadcastRemainingSec,
   broadcastElapsedSec,
   broadcastTimedOut,
-  hasLiveRelay,
+  bolnaLive,
+  liveBolnaBankName = null,
+  liveBolnaStatus = 'IDLE',
   onConfirmBankManually,
   onLockSoftHold,
 }: DiscoveryBroadcastStepProps) {
@@ -198,8 +202,13 @@ export function DiscoveryBroadcastStep({
               <PhoneCall className="h-4 w-4" aria-hidden="true" />
             </span>
             <p className="font-title text-title-md text-on-calling-surface leading-snug">
-              {hasLiveRelay ? 'Bolna AI Calling Counter' : 'Bolna AI Calling Counter (Sim)'} ·{' '}
-              {activeCallBank ? activeCallBank.bankName : 'Scanning Bengaluru HFR'} ·{' '}
+              {bolnaLive ? 'Bolna AI Calling Counter' : 'Bolna AI Calling Counter (Sim)'} ·{' '}
+              {bolnaLive && liveBolnaStatus === 'RINGING' && liveBolnaBankName
+                ? liveBolnaBankName
+                : activeCallBank
+                  ? activeCallBank.bankName
+                  : 'Scanning Bengaluru HFR'}{' '}
+              ·{' '}
               <span className="font-mono text-mono-md tabular-nums">
                 {formatMmSs(broadcastElapsedSec)}
               </span>

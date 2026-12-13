@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   AudioWaveform,
@@ -12,12 +12,13 @@ import {
 } from '../data/bengaluruBloodBanks';
 import { SAMPLE_VOICE_CHIPS } from '../data/sampleVoiceChips';
 import type { SttDebugInfo, SttLanguageOption } from '../hooks/useVoiceDispatch';
+import { transcribeAudioWithSarvam } from '../services/liveRelay';
 import type { UHISearchLocation } from '../types/uhi';
 
 interface VoiceCaptureStepProps {
   sttSupported: boolean;
   sttLanguage: SttLanguageOption;
-  hasLiveRelay: boolean;
+  sarvamLive: boolean;
   onChangeSttLanguage: (lang: SttLanguageOption) => void;
   isListening: boolean;
   micLevel: number;
@@ -37,22 +38,35 @@ interface VoiceCaptureStepProps {
 
 type LanguageFilterId = 'auto' | SttLanguageOption;
 
+interface WindowWithAudio extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
 const LANGUAGE_PILLS: ReadonlyArray<{
   id: LanguageFilterId;
   sttCode: SttLanguageOption;
+  sarvamCode: string;
   label: string;
 }> = [
-  { id: 'auto', sttCode: 'en-IN', label: 'Auto Code-Mix' },
-  { id: 'en-IN', sttCode: 'en-IN', label: 'English' },
-  { id: 'kn-IN', sttCode: 'kn-IN', label: 'ಕನ್ನಡ' },
-  { id: 'hi-IN', sttCode: 'hi-IN', label: 'हिंदी' },
-  { id: 'ta-IN', sttCode: 'ta-IN', label: 'தமிழ்' },
+  { id: 'auto', sttCode: 'en-IN', sarvamCode: 'unknown', label: 'Auto Code-Mix' },
+  { id: 'en-IN', sttCode: 'en-IN', sarvamCode: 'en-IN', label: 'English' },
+  { id: 'kn-IN', sttCode: 'kn-IN', sarvamCode: 'kn-IN', label: 'ಕನ್ನಡ' },
+  { id: 'hi-IN', sttCode: 'hi-IN', sarvamCode: 'hi-IN', label: 'हिंदी' },
+  { id: 'ta-IN', sttCode: 'ta-IN', sarvamCode: 'ta-IN', label: 'தமிழ்' },
 ];
+
+function getPreferredRecorderMimeType(): string | undefined {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return undefined;
+  }
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+  return candidates.find((mime) => MediaRecorder.isTypeSupported(mime));
+}
 
 export function VoiceCaptureStep({
   sttSupported,
   sttLanguage,
-  hasLiveRelay,
+  sarvamLive,
   onChangeSttLanguage,
   isListening,
   micLevel,
@@ -71,12 +85,74 @@ export function VoiceCaptureStep({
   const [manualInput, setManualInput] = useState('');
   const [geoStatus, setGeoStatus] = useState<string | null>(null);
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const listeningRef = useRef(isListening);
-  const micLevelRef = useRef(micLevel);
+  const [isRecordingSarvam, setIsRecordingSarvam] = useState(false);
+  const [isTranscribingSarvam, setIsTranscribingSarvam] = useState(false);
+  const [sarvamMicLevel, setSarvamMicLevel] = useState(0);
+  const [sarvamError, setSarvamError] = useState<string | null>(null);
+  const [sarvamFallbackToBrowser, setSarvamFallbackToBrowser] = useState(false);
 
-  listeningRef.current = isListening;
-  micLevelRef.current = micLevel;
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const listeningRef = useRef(isListening || isRecordingSarvam);
+  const micLevelRef = useRef(isRecordingSarvam ? sarvamMicLevel : micLevel);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const sarvamChunksRef = useRef<Blob[]>([]);
+  const sarvamAudioCtxRef = useRef<AudioContext | null>(null);
+  const sarvamRafRef = useRef<number | null>(null);
+  const selectedLangPillRef = useRef(selectedLangPill);
+  const mountedRef = useRef(true);
+
+  listeningRef.current = isListening || isRecordingSarvam;
+  micLevelRef.current = isRecordingSarvam ? sarvamMicLevel : micLevel;
+  selectedLangPillRef.current = selectedLangPill;
+
+  const stopSarvamResources = useCallback(() => {
+    if (sarvamRafRef.current !== null) {
+      cancelAnimationFrame(sarvamRafRef.current);
+      sarvamRafRef.current = null;
+    }
+    if (mediaStreamRef.current !== null) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore track cleanup errors
+        }
+      }
+      mediaStreamRef.current = null;
+    }
+    if (sarvamAudioCtxRef.current !== null) {
+      try {
+        void sarvamAudioCtxRef.current.close();
+      } catch {
+        // Ignore AudioContext cleanup errors
+      }
+      sarvamAudioCtxRef.current = null;
+    }
+    if (mountedRef.current) {
+      setSarvamMicLevel(0);
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore unmount stop errors
+        }
+      }
+      mediaRecorderRef.current = null;
+      stopSarvamResources();
+    };
+  }, [stopSarvamResources]);
 
   // Audio-reactive coral-crimson harmonic sphere canvas from Stitch Breeze design
   useEffect(() => {
@@ -101,7 +177,9 @@ export function VoiceCaptureStep({
       ctx.clearRect(0, 0, w, h);
 
       const active = listeningRef.current;
-      const targetEnergy = active ? Math.max(0.55, Math.min(1.25, 0.55 + micLevelRef.current)) : 0.25;
+      const targetEnergy = active
+        ? Math.max(0.55, Math.min(1.25, 0.55 + micLevelRef.current))
+        : 0.25;
       smoothedEnergy += (targetEnergy - smoothedEnergy) * 0.1;
       phase += active ? 0.08 : 0.025;
 
@@ -183,6 +261,148 @@ export function VoiceCaptureStep({
       window.cancelAnimationFrame(rafId);
     };
   }, []);
+
+  const canUseMediaRecorder =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== 'undefined';
+
+  const useSarvamRecording = sarvamLive && canUseMediaRecorder && !sarvamFallbackToBrowser;
+
+  const startSarvamRecording = async () => {
+    setSarvamError(null);
+    sarvamChunksRef.current = [];
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+
+      mediaStreamRef.current = stream;
+
+      const win = window as WindowWithAudio;
+      const AudioCtx = window.AudioContext ?? win.webkitAudioContext;
+      if (AudioCtx) {
+        const audioCtx = new AudioCtx();
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+        sarvamAudioCtxRef.current = audioCtx;
+
+        const updateMeter = () => {
+          if (mediaStreamRef.current === null || !mountedRef.current) {
+            return;
+          }
+          analyser.getByteTimeDomainData(dataArray);
+          let sumSquares = 0;
+          for (let i = 0; i < dataArray.length; i += 1) {
+            const centered = (dataArray[i] - 128) / 128;
+            sumSquares += centered * centered;
+          }
+          const rms = Math.sqrt(sumSquares / dataArray.length);
+          setSarvamMicLevel(Math.min(1, Math.max(0, Number((rms * 3.4).toFixed(2)))));
+          sarvamRafRef.current = requestAnimationFrame(updateMeter);
+        };
+        sarvamRafRef.current = requestAnimationFrame(updateMeter);
+      }
+
+      const mimeType = getPreferredRecorderMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          sarvamChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const blobType = recorder.mimeType || mimeType || 'audio/webm';
+        const audioBlob = new Blob(sarvamChunksRef.current, { type: blobType });
+        sarvamChunksRef.current = [];
+        mediaRecorderRef.current = null;
+        stopSarvamResources();
+
+        if (!mountedRef.current) return;
+        setIsRecordingSarvam(false);
+
+        if (audioBlob.size === 0) {
+          setSarvamError('No audio captured — tap the sphere to speak again.');
+          return;
+        }
+
+        const activePill = LANGUAGE_PILLS.find((p) => p.id === selectedLangPillRef.current);
+        const sarvamLang = activePill?.sarvamCode ?? 'unknown';
+
+        setIsTranscribingSarvam(true);
+        void transcribeAudioWithSarvam(audioBlob, sarvamLang, 'translate')
+          .then((res) => {
+            if (!mountedRef.current) return;
+            const transcript = res.transcript?.trim() ?? '';
+            if (transcript.length > 0) {
+              onSubmitTranscript(transcript, 0.97, 'mic');
+            } else {
+              setSarvamError('Could not detect speech — tap the sphere to try again or pick a sample.');
+            }
+          })
+          .catch(() => {
+            if (!mountedRef.current) return;
+            setSarvamFallbackToBrowser(true);
+            setSarvamError(
+              'Sarvam STT unavailable right now — fell back to browser speech recognition.',
+            );
+          })
+          .finally(() => {
+            if (mountedRef.current) {
+              setIsTranscribingSarvam(false);
+            }
+          });
+      };
+
+      mediaRecorderRef.current = recorder;
+      setIsRecordingSarvam(true);
+      recorder.start(250);
+    } catch {
+      stopSarvamResources();
+      setIsRecordingSarvam(false);
+      setSarvamError('Microphone permission denied — use a 1-Tap Sample or type below.');
+    }
+  };
+
+  const stopSarvamRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else {
+      stopSarvamResources();
+      setIsRecordingSarvam(false);
+    }
+  };
+
+  const handleMicSphereClick = () => {
+    if (isTranscribingSarvam) {
+      return;
+    }
+    if (useSarvamRecording) {
+      if (isRecordingSarvam) {
+        stopSarvamRecording();
+      } else {
+        void startSarvamRecording();
+      }
+      return;
+    }
+
+    if (isListening) {
+      onStopAndParseNow();
+    } else {
+      onStartListening();
+    }
+  };
 
   const handleSelectLanguagePill = (pill: (typeof LANGUAGE_PILLS)[number]) => {
     setSelectedLangPill(pill.id);
@@ -282,6 +502,9 @@ export function VoiceCaptureStep({
       ? `${searchLocation.label ?? BENGALURU_DEFAULT_CENTER.label} · ${searchLocation.radius_km} km radius`
       : `${BENGALURU_ADMIN_AREA.state_name} · ${BENGALURU_ADMIN_AREA.district_name} (District 572)`;
 
+  const activeListening = isListening || isRecordingSarvam;
+  const activeError = sarvamError ?? voiceError;
+
   return (
     <div className="flex-1 px-4 py-4 flex flex-col gap-4">
       {/* Step Label & Heading */}
@@ -358,7 +581,7 @@ export function VoiceCaptureStep({
         className="flex flex-col items-center justify-center py-2 gap-3 text-center"
       >
         <div className="relative flex items-center justify-center">
-          {isListening && (
+          {activeListening && (
             <>
               <span
                 className="breeze-ring-outer absolute w-44 h-44 rounded-full border border-primary/40 pointer-events-none"
@@ -374,14 +597,15 @@ export function VoiceCaptureStep({
           <button
             type="button"
             data-testid="hero-mic-button"
-            onClick={isListening ? onStopAndParseNow : onStartListening}
+            disabled={isTranscribingSarvam}
+            onClick={handleMicSphereClick}
             aria-label={
-              isListening
+              activeListening
                 ? 'Listening for emergency blood request, tap to stop and parse'
                 : 'Tap audio-reactive sphere to speak emergency blood request'
             }
-            aria-pressed={isListening}
-            className="relative flex items-center justify-center w-44 h-44 rounded-full bg-urgent-tint/40 transition-transform duration-state-change active:scale-[0.97]"
+            aria-pressed={activeListening}
+            className="relative flex items-center justify-center w-44 h-44 rounded-full bg-urgent-tint/40 transition-transform duration-state-change active:scale-[0.97] disabled:opacity-70"
           >
             <canvas
               ref={canvasRef}
@@ -391,7 +615,7 @@ export function VoiceCaptureStep({
               aria-hidden="true"
             />
             <span className="absolute inline-flex h-16 w-16 items-center justify-center rounded-full bg-primary/90 text-on-primary shadow-breeze-hero pointer-events-none">
-              {isListening ? (
+              {activeListening ? (
                 <Mic className="h-7 w-7 animate-pulse" aria-hidden="true" />
               ) : (
                 <AudioWaveform className="h-7 w-7" aria-hidden="true" />
@@ -401,9 +625,13 @@ export function VoiceCaptureStep({
         </div>
 
         <p className="font-label text-label-md text-text-secondary text-center">
-          {isListening
-            ? `Listening via ${hasLiveRelay ? 'Sarvam Saaras v4' : 'Browser STT'}… tap sphere to parse`
-            : 'Tap sphere & speak units, blood group, component'}
+          {isTranscribingSarvam
+            ? 'Transcribing via Sarvam Saaras v4…'
+            : isRecordingSarvam
+              ? 'Listening via Sarvam Saaras v4… tap sphere to send'
+              : isListening
+                ? 'Listening via Browser STT… tap sphere to parse'
+                : 'Tap sphere & speak units, blood group, component'}
         </p>
 
         {interimTranscript && (
@@ -413,19 +641,19 @@ export function VoiceCaptureStep({
           </div>
         )}
 
-        {!sttSupported && (
+        {!sttSupported && !useSarvamRecording && (
           <p className="w-full rounded-xl border border-calling-border bg-calling-surface px-3 py-2 text-xs text-on-calling-surface">
             Live mic STT unavailable in this browser. Tap a sample request or type below.
           </p>
         )}
 
-        {voiceError && (
+        {activeError && (
           <p className="w-full rounded-xl border border-calling-border bg-calling-surface px-3 py-2 text-xs text-on-calling-surface">
-            {voiceError}
+            {activeError}
           </p>
         )}
 
-        {lastSttDebug && !isListening && (
+        {lastSttDebug && !activeListening && !isTranscribingSarvam && (
           <p className="text-[11px] font-mono text-text-muted truncate max-w-full">
             Last input ({lastSttDebug.source}): &ldquo;{lastSttDebug.raw}&rdquo;
           </p>
